@@ -5,7 +5,7 @@ import {
   getProfile, profileActive, setProfile, setProfileEnabled, clearProfile,
 } from './catalog.js';
 import { analyze, effRadius, waterRange, needsRoad, ISSUE_KINDS } from './analyze.js';
-import { icons, loadIcons, iconURL, exportPack, importPack, removeImportedPack, connVariant, RIVER, RIVER_TREES, RAILS } from './icons.js';
+import { icons, loadIcons, iconURL, exportPack, importPack, removeImportedPack, connVariant, RIVER, RIVER_TREES, RAILS, FIELDS } from './icons.js';
 import { readGrid, gridBounds, gridToPlan, landmarkName } from './gamemap.js';
 import { loadPlans, savePlans, deletePlan } from './store.js';
 
@@ -308,12 +308,7 @@ function drawNow() {
     const tIcon = s >= 8 && settings.useIcons ? (terrain[i] === 'river' && riverSprite(x, y)) || icons.t.get(terrain[i]) : null;
     if (tIcon) drawTile(tIcon, X, Y, s);
     else if (s >= 10 && t) drawTerrainDecor(t, X, Y, s, x, y);
-    if (settings.showFields && result?.fieldOwner.has(i)) {
-      ctx.strokeStyle = 'rgba(240,210,90,.75)'; ctx.lineWidth = Math.max(1, s / 14);
-      ctx.beginPath();
-      for (let k = 1; k <= 3; k++) { ctx.moveTo(X + s * 0.15, Y + (s * k) / 4); ctx.lineTo(X + s * 0.85, Y + (s * k) / 4); }
-      ctx.stroke();
-    }
+    if (settings.showFields && result?.fieldOwner.has(i)) drawField(i, X, Y, s);
     if (pave[i]) {
       ctx.fillStyle = 'rgba(205,205,200,.85)'; ctx.fillRect(X + s * .04, Y + s * .04, s * .92, s * .92);
       if (s >= 10) { ctx.strokeStyle = 'rgba(120,120,115,.6)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X + s / 2, Y + s * .04); ctx.lineTo(X + s / 2, Y + s * .96); ctx.moveTo(X + s * .04, Y + s / 2); ctx.lineTo(X + s * .96, Y + s / 2); ctx.stroke(); }
@@ -435,6 +430,20 @@ function riverSprite(x, y, kind = RIVER) {
   if (y === 0 && down) up = true; if (y === h - 1 && up) down = true;
   if (x === 0 && right) left = true; if (x === w - 1 && left) right = true;
   return set.get(connVariant(up, down, left, right, true)) || null;
+}
+// Farm field on tile i: the game's field sprite when icons are loaded (Advanced Farm field for farms whose fields
+// make more than 1 food, i.e. the Big Farm), otherwise gold stripes.
+function drawField(i, X, Y, s) {
+  const set = s >= 8 && settings.useIcons ? icons.r.get(FIELDS) : null;
+  if (set) {
+    const owner = catalog.bMap.get(plan.bld[result.fieldOwner.get(i)]);
+    const sprite = set.get((owner?.fieldFood || 1) > 1 ? '2' : '1') || set.get('1') || set.get('2');
+    if (sprite) { drawTile(sprite, X, Y, s); return; }
+  }
+  ctx.strokeStyle = 'rgba(240,210,90,.75)'; ctx.lineWidth = Math.max(1, s / 14);
+  ctx.beginPath();
+  for (let k = 1; k <= 3; k++) { ctx.moveTo(X + s * 0.15, Y + (s * k) / 4); ctx.lineTo(X + s * 0.85, Y + (s * k) / 4); }
+  ctx.stroke();
 }
 // Tile sprites are drawn tile-wide and bottom-aligned; taller ones (trees on river banks) stick out above the tile.
 function drawTile(c, X, Y, s) {

@@ -114,6 +114,14 @@ for (const v of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '11', '12', '22', 
   if (s) { manifest.rails[v] = s; used.add(s.file); }
 }
 
+// Farm fields aren't buildings in the planner (they're worked out from the farms), so they get their own sprites:
+// 1 = the Farm's field, 2 = the Big Farm's Advanced Farm field.
+manifest.fields = {};
+for (const [v, name] of [['1', 'farmfield'], ['2', 'farmfield2']]) {
+  const s = resolve(name);
+  if (s) { manifest.fields[v] = s; used.add(s.file); }
+}
+
 const terrainKeyFor = Object.fromEntries(Object.entries(TILE_TO_TERRAIN).map(([g, t]) => [t, g]));
 for (const t of TERRAIN) {
   const name = PLANNER_TERRAIN_IMAGES[t.id] || terrainImage[terrainKeyFor[t.id]] || terrainKeyFor[t.id];
@@ -129,6 +137,6 @@ for (const f of used) {
 manifest.files = [...used];
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1));
 console.log(`icons: ${Object.keys(manifest.buildings).length}/${BUILDINGS.length} buildings, ${Object.keys(manifest.terrain).length}/${TERRAIN.length} terrain, ${used.size} image files`);
-console.log(`road sprites: ${Object.keys(manifest.roads).length} road types, river sprites: ${Object.keys(manifest.river).length}, rail sprites: ${Object.keys(manifest.rails).length}`);
+console.log(`road sprites: ${Object.keys(manifest.roads).length} road types, river sprites: ${Object.keys(manifest.river).length}, rail sprites: ${Object.keys(manifest.rails).length}, field sprites: ${Object.keys(manifest.fields).length}`);
 console.log('no image for buildings:', missing.buildings.join(' ') || 'none');
 console.log('no image for terrain:', missing.terrain.join(' ') || 'none');

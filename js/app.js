@@ -4,9 +4,9 @@ import {
   deleteCustomTerrain, exportCatalog, importCatalog, resetCatalog, isDefaultBuilding,
   getProfile, profileActive, setProfile, setProfileEnabled, clearProfile,
 } from './catalog.js';
-import { analyze, effRadius, waterRange, needsRoad } from './analyze.js';
+import { analyze, effRadius, waterRange, needsRoad, ISSUE_KINDS } from './analyze.js';
 import { icons, loadIcons, iconURL, exportPack, importPack, removeImportedPack, connVariant, RIVER, RIVER_TREES, RAILS } from './icons.js';
-import { readGrid, gridBounds, gridToPlan } from './gamemap.js';
+import { readGrid, gridBounds, gridToPlan, landmarkName } from './gamemap.js';
 import { loadPlans, savePlans, deletePlan } from './store.js';
 
 // =====================================================================
@@ -18,10 +18,12 @@ const DEFAULT_SETTINGS = {
   level: 0, hideLocked: false, showGrid: true, showLabels: true, showFields: true, checkRoads: true,
   upgrades: { bigFarms: false, farmImplements: false, advSaw: false, roadless: false, farmWatering: false },
   palKind: 'building', collapsed: {}, useIcons: true,
+  hiddenIssues: {}, // issue categories (ISSUE_KINDS) hidden from the Issues tab and the map
 };
 const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let settings = { ...DEFAULT_SETTINGS, ...readJSON(LS.settings, {}) };
 settings.upgrades = { ...DEFAULT_SETTINGS.upgrades, ...(settings.upgrades || {}) };
+settings.hiddenIssues = settings.hiddenIssues || {};
 const saveSettings = () => localStorage.setItem(LS.settings, JSON.stringify(settings));
 
 const plans = await loadPlans(); // id -> encoded plan (IndexedDB, see store.js)
@@ -38,7 +40,8 @@ function encodePlan(p) {
   const fl = []; p.forest.forEach((v, i) => { if (v) fl.push([i, v]); });
   const tl = []; p.town.forEach((v, i) => { if (v) tl.push([i, v]); });
   const tf = []; p.tflag.forEach((v, i) => { if (v) tf.push([i, v]); });
-  return { id: p.id, name: p.name, w: p.w, h: p.h, t, b, p: pv, x: rx, f: fl, tl, tf, updated: Date.now(), view: p.view };
+  const lm = []; p.landmark.forEach((v, i) => { if (v) lm.push([i, v]); });
+  return { id: p.id, name: p.name, w: p.w, h: p.h, t, b, p: pv, x: rx, f: fl, tl, tf, lm, updated: Date.now(), view: p.view };
 }
 function decodePlan(e) {
   const n = e.w * e.h;
@@ -51,12 +54,13 @@ function decodePlan(e) {
   const forest = new Array(n).fill(0); for (const [i, v] of e.f || []) if (i < n) forest[i] = v;
   const town = new Array(n).fill(0); for (const [i, v] of e.tl || []) if (i < n) town[i] = v;
   const tflag = new Array(n).fill(0); for (const [i, v] of e.tf || []) if (i < n) tflag[i] = v;
-  return { id: e.id, name: e.name, w: e.w, h: e.h, terrain, bld, pave, rail, forest, town, tflag, view: readJSON(LS.views, {})[e.id] || e.view };
+  const landmark = new Array(n).fill(0); for (const [i, v] of e.lm || []) if (i < n) landmark[i] = v;
+  return { id: e.id, name: e.name, w: e.w, h: e.h, terrain, bld, pave, rail, forest, town, tflag, landmark, view: readJSON(LS.views, {})[e.id] || e.view };
 }
 function makePlan(name, w, h, fill = 'grass', withMain = true) {
   const n = w * h;
   const p = { id: uid(), name, w, h, terrain: new Array(n).fill(fill), bld: new Array(n).fill(null), pave: new Array(n).fill(0), rail: new Array(n).fill(0),
-    forest: new Array(n).fill(0), town: new Array(n).fill(0), tflag: new Array(n).fill(0) };
+    forest: new Array(n).fill(0), town: new Array(n).fill(0), tflag: new Array(n).fill(0), landmark: new Array(n).fill(0) };
   if (withMain) p.terrain[((h / 2) | 0) * w + ((w / 2) | 0)] = 'mainsettlement';
   return p;
 }
@@ -118,7 +122,7 @@ function analysisSettings() {
   for (const k of p.baked || []) up[k] = false;
   return { ...settings, upgrades: up, pollution: p.pollution, power: p.power, rates: p.rates };
 }
-function reanalyze() { result = analyze(plan, analysisSettings()); }
+function reanalyze() { result = analyze(plan, analysisSettings()); hlCache = null; }
 // On big plans a full re-check on every pointer move makes painting stutter; it runs once when the stroke ends instead.
 const liveAnalysis = () => plan.w * plan.h <= 200 * 200;
 
@@ -171,14 +175,14 @@ function changed(save = true) {
   reanalyze();
   if (save) persistPlan();
   updateChrome();
-  renderStats(); renderInfo();
+  renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar();
   draw();
 }
 
 function applyTool(i, mode) {
   if (i < 0) return;
   // New terrain drops the imported forest / town level of the tile (painted Forest counts as level 1).
-  if (tool === 'terrain') { if (setCell(i, 'terrain', selTerrain)) { setCell(i, 'forest', 0); setCell(i, 'town', 0); setCell(i, 'tflag', 0); } }
+  if (tool === 'terrain') { if (setCell(i, 'terrain', selTerrain)) { setCell(i, 'forest', 0); setCell(i, 'town', 0); setCell(i, 'tflag', 0); setCell(i, 'landmark', 0); } }
   else if (tool === 'build') {
     const b = catalog.bMap.get(selBuilding);
     const cur = catalog.bMap.get(plan.bld[i]);
@@ -210,7 +214,7 @@ function fit() {
   if (r.width < 50 || r.height < 50) { needFit = true; return; }
   const pad = 16;
   const availH = r.height - (isMobile() && !panel.classList.contains('closed') ? r.height * 0.58 : 0);
-  view.scale = Math.max(4, Math.min(64, Math.min((r.width - pad * 2) / plan.w, (Math.max(availH, 120) - pad * 2) / plan.h)));
+  view.scale = Math.max(0.5, Math.min(64, Math.min((r.width - pad * 2) / plan.w, (Math.max(availH, 120) - pad * 2) / plan.h)));
   view.ox = (r.width - plan.w * view.scale) / 2;
   view.oy = (Math.max(availH, 120) - plan.h * view.scale) / 2;
   draw(); saveView();
@@ -220,7 +224,7 @@ const cellAt = (sx, sy) => {
   return (x < 0 || y < 0 || x >= plan.w || y >= plan.h) ? -1 : y * plan.w + x;
 };
 function zoomAt(sx, sy, factor) {
-  const ns = Math.max(3, Math.min(120, view.scale * factor));
+  const ns = Math.max(0.5, Math.min(120, view.scale * factor));
   const f = ns / view.scale;
   view.ox = sx - (sx - view.ox) * f; view.oy = sy - (sy - view.oy) * f; view.scale = ns;
 }
@@ -252,7 +256,9 @@ function rgbOf(col) {
   }
   return v;
 }
+const LANDMARK_COLOR = '#d9b8ff';
 function ovPixel(i) {
+  if (plan.landmark[i]) return rgbOf(LANDMARK_COLOR);
   const b = plan.bld[i] ? catalog.bMap.get(plan.bld[i]) : null;
   if (b) return rgbOf(b.isRail ? '#5a3e2b' : b.isRoad ? (b.color || '#8a8a8a') : bColor(b));
   if (plan.pave[i]) return rgbOf('#cdcdc8');
@@ -321,7 +327,9 @@ function drawNow() {
   }
   // buildings
   if (!far) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    const i = y * w + x; if (!bld[i]) continue;
+    const i = y * w + x;
+    if (plan.landmark[i]) drawLandmark(px(x), py(y), s);
+    if (!bld[i]) continue;
     const b = catalog.bMap.get(bld[i]);
     drawBuilding(b, i, x, y, px(x), py(y), s, 1);
   }
@@ -329,13 +337,15 @@ function drawNow() {
   if (result && !far) for (const [i, c] of result.cells) {
     if (!c.issues.length) continue;
     const x = i % w, y = (i / w) | 0; if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-    const worst = c.issues.some(q => q.lvl === 'bad') ? 'bad' : c.issues.some(q => q.lvl === 'warn') ? 'warn' : null;
+    const shown = c.issues.filter(q => !settings.hiddenIssues[q.kind]);
+    const worst = shown.some(q => q.lvl === 'bad') ? 'bad' : shown.some(q => q.lvl === 'warn') ? 'warn' : null;
     if (!worst) continue;
     const X = px(x), Y = py(y);
     ctx.strokeStyle = worst === 'bad' ? '#ff4b3e' : '#ffb02e'; ctx.lineWidth = Math.max(1.5, s / 12);
     if (worst === 'bad') ctx.strokeRect(X + 1, Y + 1, s - 2, s - 2);
     else { ctx.fillStyle = '#ffb02e'; ctx.beginPath(); ctx.arc(X + s * .82, Y + s * .18, Math.max(2, s * .12), 0, 7); ctx.fill(); }
   }
+  drawHighlights(far, x0, y0, x1, y1);
   // radius overlays: selected building, and ghost under cursor
   const ghost = ghostInfo();
   if (selCell >= 0 && bld[selCell]) drawRadius(selCell, catalog.bMap.get(bld[selCell]), 'rgba(240,166,48,');
@@ -358,6 +368,14 @@ function drawNow() {
   }
 }
 
+// Landmarks: a lavender plate with a star, so they stand out from buildings.
+function drawLandmark(X, Y, s) {
+  const m = s * 0.08;
+  ctx.fillStyle = '#3b2a55'; roundRect(X + m, Y + m, s - 2 * m, s - 2 * m, Math.max(2, s * 0.18)); ctx.fill();
+  ctx.strokeStyle = LANDMARK_COLOR; ctx.lineWidth = Math.max(1, s / 14); ctx.stroke();
+  ctx.fillStyle = LANDMARK_COLOR; ctx.font = `${Math.round(s * 0.62)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('\u2605', X + s / 2, Y + s / 2 + s * 0.03);
+}
 function drawTerrainDecor(t, X, Y, s, x, y) {
   const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
   if (t.forest) {
@@ -553,7 +571,7 @@ function hoverHud(i) {
   const x = i % plan.w, y = (i / plan.w) | 0;
   const t = catalog.tMap.get(plan.terrain[i]);
   const b = plan.bld[i] ? catalog.bMap.get(plan.bld[i]) : null;
-  hud(`(${x}, ${y})  ${t?.name || plan.terrain[i]}${plan.pave[i] ? ' + pavement' : ''}${b ? '\n' + b.name : ''}${plan.rail[i] ? ' + Rails' : ''}`);
+  hud(`(${x}, ${y})  ${t?.name || plan.terrain[i]}${plan.pave[i] ? ' + pavement' : ''}${plan.landmark[i] ? '\nLandmark: ' + landmarkName(plan.landmark[i]) : ''}${b ? '\n' + b.name : ''}${plan.rail[i] ? ' + Rails' : ''}`);
 }
 function toast(msg, ms = 2200) {
   const el = $('#toast'); el.textContent = msg; el.hidden = false;
@@ -746,7 +764,9 @@ function openPanel() { panel.classList.remove('closed'); }
 function closePanel() { panel.classList.add('closed'); }
 function showTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  for (const n of ['palette', 'stats', 'info']) $('#tab-' + n).hidden = n !== name;
+  for (const n of ['palette', 'stats', 'issues', 'find', 'info']) $('#tab-' + n).hidden = n !== name;
+  if (name === 'issues') renderIssues();
+  if (name === 'find') renderFind();
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
 (() => { // drag handle to resize/close sheet
@@ -890,16 +910,14 @@ function renderStats() {
   const counts = Object.entries(T.counts).sort((a, b) => b[1] - a[1]).map(([id, n]) => {
     const b = catalog.bMap.get(id); return `<tr><td>${esc(b?.name || id)}</td><td class="n">${n}</td></tr>`;
   }).join('');
-  const issues = result.issues.slice(0, 200).map(q => {
-    const x = q.i % plan.w, y = (q.i / plan.w) | 0;
-    return `<div class="issue ${q.lvl}" data-i="${q.i}">(${x},${y}) ${esc(q.msg)}</div>`;
-  }).join('');
+  const vis = visibleIssues();
+  const nBad = vis.filter(q => q.lvl === 'bad').length, nWarn = vis.filter(q => q.lvl === 'warn').length;
   el.innerHTML = `
     <div class="stat-grid">
       <div class="stat"><div class="k">Power (net)</div><div class="v ${net < 0 ? 'bad' : 'good'}">${sign(net)}</div><div class="small muted">+${fmt(T.powerGen)} / −${fmt(T.powerUse)}</div></div>
       <div class="stat"><div class="k">Pollution (net)</div><div class="v ${T.poll > 0 ? 'bad' : 'good'}">${sign(T.poll)}</div><div class="small muted">+${fmt(T.pollAdd)} / −${fmt(T.pollRem)}</div></div>
       <div class="stat"><div class="k">Buildings</div><div class="v">${T.buildings}</div><div class="small muted">${T.paved} paved tiles</div></div>
-      <div class="stat"><div class="k">Farm fields</div><div class="v">${T.fields}</div><div class="small muted">${result.issues.filter(q => q.lvl === 'bad').length} errors · ${result.issues.filter(q => q.lvl === 'warn').length} warnings</div></div>
+      <div class="stat"><div class="k">Farm fields</div><div class="v">${T.fields}</div><div class="small"><a href="#" data-go="issues" class="${nBad ? 'bad' : 'muted'}">${nBad} errors · ${nWarn} warnings →</a></div></div>
     </div>
     ${net < 0 ? '<div class="issue">Power deficit — in game, gold income drops until power is back above zero.</div>' : ''}
     <h3>Income</h3>
@@ -910,15 +928,210 @@ function renderStats() {
     ${pollRows(T)}
     <h3>Build cost (total)</h3>
     ${costRows ? `<table class="kv">${costRows}</table>` : '<p class="muted small">—</p>'}
-    <h3>Issues</h3>
-    ${issues || '<p class="muted small">No problems found.</p>'}
     <h3>Buildings</h3>
     ${counts ? `<table class="kv">${counts}</table>` : '<p class="muted small">—</p>'}
     <p class="note">Worked out the way the game does it, from the game's base values (or your account values, Menu → My account values). Without account values, only the upgrade toggles in Settings apply. Buildings that need a road only produce when connected. Edit any number in Menu → Catalog editor.</p>`;
 }
 $('#tab-stats').addEventListener('click', (e) => {
-  const it = e.target.closest('.issue[data-i]'); if (!it) return;
+  if (e.target.closest('[data-go="issues"]')) { e.preventDefault(); showTab('issues'); }
+});
+
+// =====================================================================
+// Issues tab
+// =====================================================================
+const LVL_RANK = { bad: 0, warn: 1, info: 2 };
+const LVL_COLOR = { bad: '#ff3b30', warn: '#ffb02e', info: '#4fb3ff' };
+const openKinds = new Map(); // kind -> open? (default: open when short)
+const visibleIssues = () => (result?.issues || []).filter(q => !settings.hiddenIssues[q.kind]);
+const kindLabel = (k) => ISSUE_KINDS[k] || 'Other';
+function issueGroups(list) {
+  const g = new Map();
+  for (const q of list) { const k = q.kind || 'other'; if (!g.has(k)) g.set(k, []); g.get(k).push(q); }
+  const worst = (qs) => Math.min(...qs.map(q => LVL_RANK[q.lvl]));
+  return [...g.entries()].sort((a, b) => worst(a[1]) - worst(b[1]) || b[1].length - a[1].length);
+}
+function renderIssues() {
+  if (!result) return;
+  const vis = visibleIssues();
+  const n = { bad: 0, warn: 0, info: 0 }; for (const q of vis) n[q.lvl]++;
+  const badge = $('#issueBadge'); badge.hidden = !(n.bad + n.warn); badge.textContent = n.bad + n.warn; badge.classList.toggle('bad', !!n.bad);
+  if ($('#tab-issues').hidden) return;
+  const hiddenCounts = new Map();
+  for (const q of result.issues) if (settings.hiddenIssues[q.kind]) hiddenCounts.set(q.kind, (hiddenCounts.get(q.kind) || 0) + 1);
+  const MAX_ROWS = 300;
+  const groups = issueGroups(vis).map(([k, qs]) => {
+    const open = openKinds.has(k) ? openKinds.get(k) : qs.length <= 25;
+    const lvl = qs.reduce((m, q) => (LVL_RANK[q.lvl] < LVL_RANK[m] ? q.lvl : m), 'info');
+    const rows = open ? qs.slice(0, MAX_ROWS).map(q => `<div class="issue ${q.lvl}" data-i="${q.i}">(${q.i % plan.w}, ${(q.i / plan.w) | 0}) ${esc(q.msg)}</div>`).join('')
+      + (qs.length > MAX_ROWS ? `<p class="small muted">…and ${qs.length - MAX_ROWS} more (use Highlight to see them all on the map)</p>` : '') : '';
+    return `<div class="iss-group ${open ? '' : 'closed'}" data-kind="${esc(k)}">
+      <div class="iss-head" data-toggle="${esc(k)}"><span class="dot ${lvl}"></span><span class="nm">${esc(kindLabel(k))}</span><span class="muted small">${qs.length}</span>
+        <button type="button" data-hlkind="${esc(k)}" class="${hl.issues && hl.issueKind === k ? 'on' : ''}" title="Highlight only these on the map">◎</button>
+        <button type="button" data-hide="${esc(k)}" title="Hide this kind of issue">Hide</button></div>
+      <div class="iss-rows">${rows}</div></div>`;
+  }).join('');
+  const hidden = [...hiddenCounts.entries()].map(([k, c]) => `<button type="button" data-show="${esc(k)}" title="Show again">${esc(kindLabel(k))} (${c}) ✕</button>`).join('');
+  $('#tab-issues').innerHTML = `
+    <div class="row small" style="margin-bottom:4px"><span class="dot bad"></span>${n.bad} errors <span class="dot warn"></span>${n.warn} warnings <span class="dot info"></span>${n.info} notes</div>
+    <button type="button" class="hl-toggle ${hl.issues && !hl.issueKind ? 'on' : ''}" data-hlall>${hl.issues && !hl.issueKind ? '◉ Highlighting issues on the map' : '◎ Highlight all issues on the map'}</button>
+    ${groups || '<p class="muted small">No problems found.</p>'}
+    ${hidden ? `<h3>Hidden</h3><div class="hidden-kinds">${hidden}</div>` : ''}
+    <p class="note">Hide a kind of issue you don't care about (for example buildings above your level that you bought); hidden issues aren't marked on the map either. Tap an issue to jump to it.</p>`;
+}
+$('#tab-issues').addEventListener('click', (e) => {
+  const t = e.target;
+  const hide = t.closest('[data-hide]'), show = t.closest('[data-show]'), hk = t.closest('[data-hlkind]');
+  if (hide || show) {
+    const k = (hide || show).dataset[hide ? 'hide' : 'show'];
+    if (hide) settings.hiddenIssues[k] = true; else delete settings.hiddenIssues[k];
+    if (hide && hl.issueKind === k) { hl.issues = false; hl.issueKind = null; }
+    saveSettings(); hlChanged(); renderStats(); renderIssues(); return;
+  }
+  if (hk) { const k = hk.dataset.hlkind; const on = !(hl.issues && hl.issueKind === k); hl.issues = on; hl.issueKind = on ? k : null; hlChanged(); return; }
+  if (t.closest('[data-hlall]')) { const on = !(hl.issues && !hl.issueKind); hl.issues = on; hl.issueKind = null; hlChanged(); return; }
+  const head = t.closest('[data-toggle]');
+  if (head) { const k = head.dataset.toggle; const g = head.parentElement; openKinds.set(k, g.classList.contains('closed')); renderIssues(); return; }
+  const it = t.closest('.issue[data-i]'); if (!it) return;
   const i = +it.dataset.i; centerOn(i); inspectCell(i);
+});
+
+// =====================================================================
+// Highlighting: issues and chosen buildings / tiles, drawn over a dimmed map so they show at any zoom
+// =====================================================================
+const HL_COLORS = ['#ff3bd4', '#00e5ff', '#ffe600', '#7cff4f', '#ff7a1a', '#b48cff', '#ffffff'];
+const hl = { issues: false, issueKind: null, items: [] }; // items: { key, label, color }
+let hlCache = null; // { cells: [{i, col}], counts: Map(key -> n) }
+let hlPos = -1;     // index into hlCache.cells for ◀ ▶
+const hlActive = () => hl.issues || hl.items.length > 0;
+function hlMatcher(key) {
+  const [type, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+  const { bld, terrain, pave, rail, landmark } = plan;
+  if (type === 'b') return id === 'rail' ? (i) => bld[i] === 'rail' || !!rail[i] : (i) => bld[i] === id;
+  if (type === 'c') return (i) => !!bld[i] && (catalog.bMap.get(bld[i])?.cat || 'Custom') === id;
+  if (type === 't') return (i) => terrain[i] === id;
+  if (type === 'lm') return (i) => !!landmark[i];
+  if (type === 'pave') return (i) => !!pave[i];
+  return () => false;
+}
+function hlGet() {
+  if (hlCache) return hlCache;
+  const cells = [], counts = new Map();
+  if (hlActive() && plan) {
+    const n = plan.w * plan.h, seen = new Uint8Array(n);
+    if (hl.issues && result) {
+      const worst = new Map();
+      for (const q of visibleIssues()) {
+        if (hl.issueKind && q.kind !== hl.issueKind) continue;
+        const cur = worst.get(q.i); if (!cur || LVL_RANK[q.lvl] < LVL_RANK[cur]) worst.set(q.i, q.lvl);
+      }
+      for (const [i, lvl] of worst) { cells.push({ i, col: LVL_COLOR[lvl] }); seen[i] = 1; }
+      counts.set('issues', worst.size);
+    }
+    const ms = hl.items.map(it => ({ it, m: hlMatcher(it.key) }));
+    for (const { it } of ms) counts.set(it.key, 0);
+    if (ms.length) for (let i = 0; i < n; i++) for (const { it, m } of ms) {
+      if (!m(i)) continue;
+      counts.set(it.key, counts.get(it.key) + 1);
+      if (!seen[i]) { seen[i] = 1; cells.push({ i, col: it.color }); }
+      break;
+    }
+    cells.sort((a, b) => a.i - b.i);
+  }
+  return (hlCache = { cells, counts });
+}
+function hlChanged() { hlCache = null; hlPos = -1; renderHlBar(); renderIssues(); renderFind(); draw(); }
+function hlToggle(key, label) {
+  const k = hl.items.findIndex(it => it.key === key);
+  if (k >= 0) hl.items.splice(k, 1);
+  else {
+    const used = new Set(hl.items.map(it => it.color));
+    hl.items.push({ key, label, color: HL_COLORS.find(c => !used.has(c)) || HL_COLORS[hl.items.length % HL_COLORS.length] });
+  }
+  hlChanged();
+}
+function hlClear() { hl.items = []; hl.issues = false; hl.issueKind = null; hlChanged(); }
+function renderHlBar() {
+  const bar = $('#hlbar');
+  if (!hlActive()) { bar.hidden = true; bar.innerHTML = ''; return; }
+  const { cells, counts } = hlGet();
+  const its = [];
+  if (hl.issues) its.push(`<span class="it"><span class="dot bad"></span>${esc(hl.issueKind ? kindLabel(hl.issueKind) : 'Issues')} ${fmt(counts.get('issues') || 0)}</span>`);
+  for (const it of hl.items) its.push(`<span class="it"><span class="dot" style="background:${it.color}"></span>${esc(it.label)} ${fmt(counts.get(it.key) || 0)}</span>`);
+  bar.innerHTML = `${its.join('')}${its.length > 1 ? `<span class="tot">${fmt(cells.length)} tile${cells.length === 1 ? '' : 's'}</span>` : ''}
+    <button type="button" data-step="-1" title="Previous" ${cells.length ? '' : 'disabled'}>◀</button><button type="button" data-step="1" title="Next" ${cells.length ? '' : 'disabled'}>▶</button>
+    <button type="button" data-clear title="Clear highlights">✕</button>`;
+  bar.hidden = false;
+}
+$('#hlbar').addEventListener('click', (e) => {
+  if (e.target.closest('[data-clear]')) { hlClear(); return; }
+  const st = e.target.closest('[data-step]'); if (!st) return;
+  const { cells } = hlGet(); if (!cells.length) return;
+  hlPos = (hlPos + +st.dataset.step + cells.length) % cells.length;
+  const i = cells[hlPos].i; centerOn(i); selCell = i; renderInfo(); draw();
+  hud(`${hlPos + 1} / ${cells.length}`);
+});
+$('#hlbar').addEventListener('pointerdown', (e) => e.stopPropagation());
+function drawHighlights(far, x0, y0, x1, y1) {
+  if (!hlActive()) return;
+  const { cells } = hlGet();
+  const s = view.scale, w = plan.w;
+  const px = (x) => view.ox + x * s, py = (y) => view.oy + y * s;
+  const vis = [];
+  for (const c of cells) { const x = c.i % w, y = (c.i / w) | 0; if (x >= x0 && x <= x1 && y >= y0 && y <= y1) vis.push([x, y, c.col]); }
+  // Dim the map, leaving the highlighted tiles clear when they're big enough to see.
+  ctx.beginPath(); ctx.rect(view.ox, view.oy, w * s, plan.h * s);
+  if (!far) for (const [x, y] of vis) ctx.rect(px(x), py(y), s, s);
+  ctx.fillStyle = 'rgba(0,0,0,.62)'; ctx.fill('evenodd');
+  if (far) {
+    // Zoomed out: a marker at least 8px wide on every highlighted tile.
+    const m = Math.max(s, 8), o = (m - s) / 2;
+    ctx.fillStyle = '#000'; for (const [x, y] of vis) ctx.fillRect(px(x) - o - 1, py(y) - o - 1, m + 2, m + 2);
+    for (const [x, y, col] of vis) { ctx.fillStyle = col; ctx.fillRect(px(x) - o, py(y) - o, m, m); }
+  } else {
+    ctx.lineWidth = Math.max(2, s / 9);
+    for (const [x, y, col] of vis) { ctx.strokeStyle = col; ctx.strokeRect(px(x) + 1, py(y) + 1, s - 2, s - 2); }
+  }
+}
+
+// =====================================================================
+// Find tab: pick buildings, groups or tiles on the map to highlight
+// =====================================================================
+function renderFind() {
+  if ($('#tab-find').hidden || !plan) return;
+  const q = $('#findSearch').value.trim().toLowerCase();
+  const { bld, terrain, pave, rail, landmark } = plan, n = plan.w * plan.h;
+  const bc = new Map(), cc = new Map(), tc = new Map(); let lmN = 0, paveN = 0;
+  const inc = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  for (let i = 0; i < n; i++) {
+    if (bld[i]) { inc(bc, bld[i]); inc(cc, catalog.bMap.get(bld[i])?.cat || 'Custom'); }
+    if (rail[i]) inc(bc, 'rail');
+    inc(tc, terrain[i]);
+    if (landmark[i]) lmN++; if (pave[i]) paveN++;
+  }
+  const on = new Map(hl.items.map(it => [it.key, it.color]));
+  const row = (key, label, count, chip) => {
+    if (q && !label.toLowerCase().includes(q)) return '';
+    const c = on.get(key);
+    return `<button type="button" class="find-item ${c ? 'on' : ''}" data-key="${esc(key)}" data-label="${esc(label)}" ${c ? `style="border-color:${c}"` : ''}>${chip}<span class="nm">${esc(label)}</span><span class="n">${fmt(count)}</span></button>`;
+  };
+  const sorted = (m) => [...m.entries()].sort((a, b) => b[1] - a[1]);
+  const sec = (title, html) => (html ? `<h3>${title}</h3>${html}` : '');
+  const bChip = (id) => { const b = catalog.bMap.get(id); return b ? chipHTML(b) : '<span class="chip"></span>'; };
+  const html =
+    sec('Other', row('lm:', 'Landmarks', lmN, `<span class="chip" style="background:#3b2a55;color:${LANDMARK_COLOR}">★</span>`)
+      + (paveN ? row('pave:', 'Pavement', paveN, '<span class="chip" style="background:#cdcdc8"></span>') : ''))
+    + sec('Building groups', sorted(cc).map(([cat, k]) => row('c:' + cat, cat + ' (all)', k, `<span class="chip" style="background:${CAT_COLORS[cat] || '#ccc'}"></span>`)).join(''))
+    + sec('Buildings', sorted(bc).map(([id, k]) => row('b:' + id, catalog.bMap.get(id)?.name || id, k, bChip(id))).join(''))
+    + sec('Terrain', sorted(tc).map(([id, k]) => { const t = catalog.tMap.get(id); return row('t:' + id, t?.name || id, k, `<span class="chip" style="background:${t?.color || '#f0f'}"></span>`); }).join(''));
+  $('#findList').innerHTML = (hlActive() ? '<button type="button" data-clear style="width:100%;margin-bottom:6px">✕ Clear highlights</button>' : '')
+    + (html || '<p class="muted small">No matches on this map.</p>')
+    + '<p class="note">Tap to highlight on the map (tap again to remove). Highlighted tiles get a marker that stays visible zoomed all the way out; ◀ ▶ on the map steps through them.</p>';
+}
+$('#findSearch').addEventListener('input', renderFind);
+$('#findList').addEventListener('click', (e) => {
+  if (e.target.closest('[data-clear]')) { hlClear(); return; }
+  const it = e.target.closest('.find-item'); if (!it) return;
+  hlToggle(it.dataset.key, it.dataset.label);
 });
 function centerOn(i) {
   const r = stage.getBoundingClientRect();
@@ -953,6 +1166,8 @@ function renderInfo() {
   const c = result?.cells.get(i);
   let html = `<h3 style="margin-top:0">Tile (${x}, ${y})</h3>
     <div class="row" style="margin-bottom:8px"><span class="chip" style="background:${t?.color}"></span><b>${esc(t?.name || plan.terrain[i])}</b>${plan.pave[i] ? '<span class="muted">+ pavement</span>' : ''}</div>`;
+  if (plan.landmark[i]) html += `<div class="row" style="margin-bottom:8px"><span class="chip" style="background:#3b2a55;color:${LANDMARK_COLOR}">★</span><b>Landmark: ${esc(landmarkName(plan.landmark[i]))}</b></div>
+    <p class="small muted">A story tile you discovered. Nothing can be built on it${plan.landmark[i] === 3 ? '; it works as a shipyard with a road' : ''}.</p>`;
   if (result?.fieldOwner.has(i)) { const o = result.fieldOwner.get(i); html += `<p class="small muted">Farm field of the farm at (${o % plan.w}, ${(o / plan.w) | 0})</p>`; }
   if (b) {
     const eff = c || {};
@@ -976,6 +1191,10 @@ function renderInfo() {
   html += `<div class="row" style="margin-top:10px">
     ${b ? `<button data-act="pick">Use this building</button><button data-act="remove" class="btn-danger">Remove</button><button data-act="edit">Edit in catalog</button>` : ''}
     <button data-act="pickT">Use this terrain</button>
+  </div>
+  <div class="row" style="margin-top:6px">
+    ${b ? `<button data-act="hlB">◎ Highlight all ${esc(b.name)}</button>` : ''}
+    <button data-act="hlT">◎ Highlight all ${esc(t?.name || plan.terrain[i])}</button>
   </div>`;
   el.innerHTML = html;
 }
@@ -986,6 +1205,8 @@ $('#tab-info').addEventListener('click', (e) => {
   if (a === 'pickT') { selTerrain = plan.terrain[i]; setTool('terrain'); renderPalette(); toast('Selected ' + catalog.tMap.get(selTerrain)?.name); }
   if (a === 'remove') { beginStroke(); removeBuilding(i); endStroke(); }
   if (a === 'edit') editBuildingDialog(catalog.bMap.get(b));
+  if (a === 'hlB' && b) { const key = 'b:' + b; if (!hl.items.some(it => it.key === key)) hlToggle(key, catalog.bMap.get(b)?.name || b); }
+  if (a === 'hlT') { const key = 't:' + plan.terrain[i]; if (!hl.items.some(it => it.key === key)) hlToggle(key, catalog.tMap.get(plan.terrain[i])?.name || plan.terrain[i]); }
 });
 
 // =====================================================================
@@ -1062,7 +1283,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v | 0 || a));
 function switchedPlan(doFit = false) {
   undoStack = []; redoStack = []; selCell = -1;
   if (plan.view && !doFit) Object.assign(view, plan.view);
-  reanalyze(); persistPlan(true); updateChrome(); renderStats(); renderInfo();
+  hlCache = null; reanalyze(); persistPlan(true); updateChrome(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar();
   if (doFit || !plan.view) fit(); else draw();
 }
 
@@ -1115,7 +1336,7 @@ async function resizeDialog() {
     const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= nw || Y >= nh) continue;
     const s = y * plan.w + x, t = Y * nw + X;
     np.terrain[t] = plan.terrain[s]; np.bld[t] = plan.bld[s]; np.pave[t] = plan.pave[s]; np.rail[t] = plan.rail[s];
-    np.forest[t] = plan.forest[s]; np.town[t] = plan.town[s]; np.tflag[t] = plan.tflag[s];
+    np.forest[t] = plan.forest[s]; np.town[t] = plan.town[s]; np.tflag[t] = plan.tflag[s]; np.landmark[t] = plan.landmark[s];
   }
   plan = np; switchedPlan(true);
 }
@@ -1179,7 +1400,7 @@ function textToKv(s) {
   }
   return o;
 }
-function afterCatalogChange() { invalidateOverview(); reanalyze(); renderPalette(); renderStats(); renderInfo(); updateChrome(); draw(); }
+function afterCatalogChange() { invalidateOverview(); reanalyze(); renderPalette(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar(); updateChrome(); draw(); }
 
 async function editBuildingDialog(b, backToCatalog = false) {
   const isNew = !b;
@@ -1338,10 +1559,10 @@ async function gameMapDialog(grid, fileName) {
   const region = { cx: +v.cx | 0, cy: +v.cy | 0, w: clamp(+v.w, 3, MAX_SIDE), h: clamp(+v.h, 3, MAX_SIDE) };
   const r = gridToPlan(grid, region, catalog.buildings);
   persistPlan(true);
-  plan = { id: uid(), name: v.name || 'Game map', w: r.w, h: r.h, terrain: r.terrain, bld: r.bld, pave: r.pave, rail: r.rail, forest: r.forest, town: r.town, tflag: r.tflag };
+  plan = { id: uid(), name: v.name || 'Game map', w: r.w, h: r.h, terrain: r.terrain, bld: r.bld, pave: r.pave, rail: r.rail, forest: r.forest, town: r.town, tflag: r.tflag, landmark: r.landmark };
   switchedPlan(true);
   const odd = Object.entries(r.report.unmatched);
-  toast(`Imported ${fmt(r.report.buildings)} buildings and ${fmt(r.report.roads)} roads` + (odd.length ? ` (${odd.length} unknown building type(s) skipped)` : ''), 5000);
+  toast(`Imported ${fmt(r.report.buildings)} buildings, ${fmt(r.report.roads)} roads and ${r.report.landmarks} landmarks` + (odd.length ? ` (${odd.length} unknown building type(s) skipped)` : ''), 5000);
   if (odd.length) console.warn('Map import: building types with no catalog entry', r.report.unmatched);
 }
 {
@@ -1419,7 +1640,7 @@ function helpDialog() {
     <ul class="small">
       <li><b>✋ Pan</b> — drag to move; tap a tile to inspect it. Pinch (or mouse wheel) to zoom anywhere.</li>
       <li><b>🏗 Build</b> — place the selected building; drag to place several (great for roads and trees).</li>
-      <li><b>🟩 Terrain</b> — paint tiles (Plain, Forest, Hill, Water, Golden Field…).</li>
+      <li><b>🟩 Terrain</b> — paint tiles (Plain, Forest, Hills, Water, Gold Vein…).</li>
       <li><b>▦ Pave</b> — lay / remove Pavement under buildings (pavement bonuses are included in totals).</li>
       <li><b>⌫ Erase</b> — removes buildings and pavement. <b>🔍 Inspect</b> — tile details, radius and problems.</li>
       <li><b>▭ Rect</b> — drag a rectangle to fill an area with the current tool.</li>
@@ -1429,6 +1650,8 @@ function helpDialog() {
       <li>Red outline = can't be built there (wrong tile, coal plant too far from water, iron mine without a foundry in 3 tiles…).</li>
       <li>Orange dot = warning (no road connection, farms overlapping, conveyor without a stone mine…).</li>
       <li>Gold stripes = farm fields. Farms claim free tiles around them; overlapping farms share tiles.</li>
+      <li><b>Issues</b> tab lists every problem by kind: hide kinds you don't care about, or ◎ highlight them on the map.</li>
+      <li><b>Find</b> tab highlights any building, building group, tile type or landmark on the map, with a count; ◀ ▶ steps through them.</li>
     </ul>
     <h3>Desktop shortcuts</h3>
     <p class="small">H pan · B build · T terrain · P pave · E erase · I inspect · R rect · F fit · Ctrl+Z / Ctrl+Y · Space+drag or right-drag to pan · Delete removes inspected building.</p>
@@ -1443,7 +1666,7 @@ function helpDialog() {
 loadInitial();
 reanalyze();
 setTool('build');
-renderPalette(); renderStats(); renderInfo(); updateChrome();
+renderPalette(); renderStats(); renderInfo(); renderIssues(); updateChrome();
 if (isMobile()) closePanel();
 if (plan.view) Object.assign(view, plan.view); else needFit = true;
 new ResizeObserver(resizeCanvas).observe(stage);

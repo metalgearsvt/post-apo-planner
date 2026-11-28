@@ -27,7 +27,17 @@ export const RES_LABEL = {
   oil: 'Oil', uranium: 'U-Battery', gems: 'Gems', titanium: 'Titanium', cytrium: 'Cytrium', clay: 'Clay',
 };
 
-export const TERRAIN = [...WIKI_TERRAIN, ...GAME_EXTRA_TERRAIN.filter((t) => !WIKI_TERRAIN.some((w) => w.id === t.id))];
+// The names the game itself shows for each tile (grid_tile_info.js, English text from localisation_fallback.js).
+// Where two planner tiles share one game name, a short hint in brackets tells them apart.
+const GAME_TERRAIN_NAMES = {
+  hill: 'Hills', mountain: 'Big mountains', spoiledforest: 'Irradiated forest', cutforest: 'Devastated Forest',
+  ruins: 'Destroyed Building / Crashed Plane', largerift: 'Greater rift', goldenfield: 'Gold Vein', goldenisland: 'Gold Vein (island)',
+  copperfield: 'Copper', groundoil: 'Oil', wateroil: 'Oil (water)', uraniumfield: 'Uranium', titaniumspot: 'Titanium',
+  smogvent: 'Dense Smog Tile', shipwreck: 'Ship Wreck', megacity: 'Mega-city',
+};
+
+export const TERRAIN = [...WIKI_TERRAIN, ...GAME_EXTRA_TERRAIN.filter((t) => !WIKI_TERRAIN.some((w) => w.id === t.id))]
+  .map((t) => (GAME_TERRAIN_NAMES[t.id] ? { ...t, name: GAME_TERRAIN_NAMES[t.id] } : t));
 
 // Fields the game data can supply. Anything else (rules, radiusKind, abbr, colour, notes, flags
 // like foundry / isRoad) is planner logic and stays as the wiki catalog defines it.

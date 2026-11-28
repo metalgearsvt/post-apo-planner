@@ -28,6 +28,7 @@
     <section id="stage" class="stage">
       <canvas id="canvas"></canvas>
       <div id="hud" class="hud"></div>
+      <div id="hlbar" class="hlbar" hidden></div>
       <div id="toast" class="toast" hidden></div>
     </section>
 
@@ -36,6 +37,8 @@
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="palette">Palette</button>
         <button class="tab" data-tab="stats">Totals</button>
+        <button class="tab" data-tab="issues">Issues <span id="issueBadge" class="badge" hidden></span></button>
+        <button class="tab" data-tab="find">Find</button>
         <button class="tab" data-tab="info">Inspect</button>
       </nav>
       <div class="tab-body" id="tab-palette">
@@ -51,6 +54,11 @@
         <div id="palList" class="pal-list"></div>
       </div>
       <div class="tab-body" id="tab-stats" hidden></div>
+      <div class="tab-body" id="tab-issues" hidden></div>
+      <div class="tab-body" id="tab-find" hidden>
+        <input id="findSearch" type="search" placeholder="Find buildings or tiles on this map…" autocomplete="off" style="width:100%;margin-bottom:8px">
+        <div id="findList"></div>
+      </div>
       <div class="tab-body" id="tab-info" hidden></div>
     </aside>
   </main>

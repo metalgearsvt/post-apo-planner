@@ -2,6 +2,7 @@
 import { catalog } from './catalog.js';
 import { gameIncome, pollutionGoldMult, TF } from './income.js';
 import { RATES_BASE } from './rates_base.js';
+import { HARBOR_LANDMARK } from './gamemap.js';
 export { TF };
 
 const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -9,6 +10,18 @@ const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const STONE_MINES = new Set(['stone_mine', 'mk2_stone_mine', 'sea_stone_mine']);
 // Sea terrain (the game's `water` flag; rivers aren't part of it).
 const SEA = new Set(['water', 'deepwater', 'wateroil', 'gemrock', 'shipwreck']);
+// Roads can go on a Gold Vein in game, but then the vein can't be mined.
+const GOLD_VEINS = new Set(['goldenfield', 'goldenisland']);
+
+// Issue categories, for filtering and hiding them in the Issues tab.
+export const ISSUE_KINDS = {
+  tile: 'Wrong tile', landmark: 'Built on a Landmark', roadVein: 'Road on a Gold Vein', road: 'No road connection',
+  water: 'Too far from water', ironMine: 'Iron Mine without a Foundry', foundry: 'Foundry without Iron Mines',
+  conveyor: 'Conveyor without a Stone Mine', lumber: 'Lumber mill without Forest', farmOverlap: 'Farms overlapping',
+  farmFields: 'Farm without fields', settleBonus: 'Misses settlement bonus', allWater: 'Needs open water around',
+  suburb: 'Suburb placement', rail: 'Needs rails', filterArray: 'Filter Array not by a town',
+  level: 'Above your level', unknown: 'Unknown building',
+};
 
 // Effective gathering / effect radius after upgrades toggled in settings.
 export function effRadius(b, settings) {
@@ -105,14 +118,16 @@ export function analyze(plan, settings) {
   const cells = new Map();     // i -> { issues: [{lvl,msg}], notes: [], income:{}, power, poll }
   const issues = [];           // flat list for the Totals tab
   const fieldOwner = new Map(); // tile -> farm index
-  const add = (i, lvl, msg) => { cells.get(i).issues.push({ lvl, msg }); issues.push({ i, lvl, msg }); };
+  const add = (i, lvl, msg, kind) => { const q = { i, lvl, msg, kind }; cells.get(i).issues.push(q); issues.push(q); };
+  const landmark = plan.landmark || [];
+  const harbor = (j) => landmark[j] === HARBOR_LANDMARK; // works as a shipyard with a road
 
   // ----- pass 0: collect buildings
   const list = [];
   for (let i = 0; i < n; i++) {
     const b = Bd(i);
     if (!bld[i]) continue;
-    if (!b) { cells.set(i, { issues: [], notes: [], income: {}, power: 0, poll: 0, b: null }); add(i, 'bad', `Unknown building "${bld[i]}" (removed from catalog?)`); continue; }
+    if (!b) { cells.set(i, { issues: [], notes: [], income: {}, power: 0, poll: 0, b: null }); add(i, 'bad', `Unknown building "${bld[i]}" (removed from catalog?)`, 'unknown'); continue; }
     cells.set(i, { issues: [], notes: [], income: { ...(b.income || {}) }, power: b.power || 0, poll: b.poll || 0, uranium: b.uranium || 0, b });
     list.push(i);
   }
@@ -136,7 +151,7 @@ export function analyze(plan, settings) {
     while (q.length) {
       const i = q.pop(); const [x, y] = xy(i);
       const a = Bd(i);
-      const roadLike = a ? a.isRoad || a.shipyard : !sea(i);  // empty land here = settlement tile
+      const roadLike = a ? a.isRoad || a.shipyard : harbor(i) || !sea(i);  // empty land here = settlement tile
       const onWater = !roadLike && sea(i) && (!a || !a.isRail); // open sea (or a water building) reached by ship
       for (const [dx, dy] of N4) {
         const nx = x + dx, ny = y + dy; if (!inside(nx, ny)) continue;
@@ -144,7 +159,7 @@ export function analyze(plan, settings) {
         const b = Bd(j);
         let ok;
         if (onWater) ok = sea(j) || b?.shipyard;
-        else if (roadLike) ok = b ? !b.isRail : T(j)?.settlement || ((a?.shipyard || sea(i)) && sea(j));
+        else if (roadLike) ok = b ? !b.isRail : T(j)?.settlement || harbor(j) || ((a?.shipyard || sea(i)) && sea(j));
         else ok = b && !b.isRoad && !b.isRail && passes(a, b);
         if (ok) { connected[j] = 1; q.push(j); }
       }
@@ -165,10 +180,12 @@ export function analyze(plan, settings) {
   // ----- pass 1: per-building checks
   for (const i of list) {
     const c = cells.get(i); const b = c.b; const t = T(i);
-    if (b.tiles && b.tiles.length && !b.tiles.includes(terrain[i])) {
-      add(i, 'bad', `${b.name} can't be built on ${t?.name || terrain[i]}`);
+    if (landmark[i]) add(i, 'bad', `${b.name} can't be built on a Landmark`, 'landmark');
+    else if (b.isRoad && GOLD_VEINS.has(terrain[i])) add(i, 'warn', `A road is built on a Gold Vein (${b.name})`, 'roadVein');
+    else if (b.tiles && b.tiles.length && !b.tiles.includes(terrain[i])) {
+      add(i, 'bad', `${b.name} can't be built on ${t?.name || terrain[i]}`, 'tile');
     }
-    if (b.lvl && settings.level && b.lvl > settings.level) add(i, 'info', `${b.name} unlocks at Lv ${b.lvl} (you: ${settings.level})`);
+    if (b.lvl && settings.level && b.lvl > settings.level) add(i, 'info', `${b.name} unlocks at Lv ${b.lvl} (you: ${settings.level})`, 'level');
     if (pave[i] && b.pave) {
       // The game adds the pavement % to any power producer, whatever else the pavement boosts
       // (hrac_income_stats.js), except on cleaners where it boosts pollution clearing instead.
@@ -176,19 +193,19 @@ export function analyze(plan, settings) {
       if (b.pave.on === 'income') for (const k in c.income) c.income[k] = Math.round(c.income[k] * (1 + b.pave.mult));
       if (b.pave.on !== 'pollution') c.notes.push(`Pavement bonus +${Math.round(b.pave.mult * 100)}%`);
     }
-    if (connected && !connected[i] && needsRoad(b, terrain[i], settings)) add(i, 'warn', `${b.name} is not connected to a settlement by road`);
+    if (connected && !connected[i] && needsRoad(b, terrain[i], settings)) add(i, 'warn', `${b.name} is not connected to a settlement by road`, 'road');
     for (const rule of b.rules || []) {
       switch (rule) {
         case 'nearWater2': {
           const wr = waterRange(b, settings);
-          if (!anyAround(i, wr, j => T(j)?.water)) add(i, 'bad', `${b.name} must be within ${wr} tile${wr === 1 ? '' : 's'} of Water or River`);
+          if (!anyAround(i, wr, j => T(j)?.water)) add(i, 'bad', `${b.name} must be within ${wr} tile${wr === 1 ? '' : 's'} of Water or River`, 'water');
           break;
         }
         case 'needFoundry3':
-          if (!ironOk.has(i)) add(i, 'bad', `${b.name} needs a Foundry within 3 tiles (or a touching mine that has one)`);
+          if (!ironOk.has(i)) add(i, 'bad', `${b.name} needs a Foundry within 3 tiles (or a touching mine that has one)`, 'ironMine');
           break;
         case 'adjStoneMine':
-          if (!anyAround(i, 1, j => STONE_MINES.has(bld[j]))) add(i, 'warn', `${b.name} has no adjacent Stone Mine`);
+          if (!anyAround(i, 1, j => STONE_MINES.has(bld[j]))) add(i, 'warn', `${b.name} has no adjacent Stone Mine`, 'conveyor');
           break;
         case 'adjContainer': {
           let k = 0; around(i, 1, j => { if (bld[j] === b.id) k++; });
@@ -199,7 +216,7 @@ export function analyze(plan, settings) {
           if (anyAround(i, 1, j => T(j)?.settlement)) {
             for (const [k, v] of Object.entries(b.settleBonus || {})) c.income[k] = (c.income[k] || 0) + v;
             c.notes.push('Adjacent to a settlement: bonus gold');
-          } else add(i, 'info', `${b.name} is not next to a settlement (misses bonus gold)`);
+          } else add(i, 'info', `${b.name} is not next to a settlement (misses bonus gold)`, 'settleBonus');
           break;
         case 'airCleanerThermal':
           // pollution_clear_purifier.js GetMAirFilterPollution: -300 on a Thermal Spot, -180 elsewhere.
@@ -210,14 +227,14 @@ export function analyze(plan, settings) {
           let ok = true; around(i, 2, j => { if (!T(j)?.water) ok = false; });
           const [x, y] = xy(i);
           if (x < 2 || y < 2 || x > w - 3 || y > h - 3) ok = false;
-          if (!ok) add(i, 'bad', `${b.name}: every tile within 2 must be water`);
+          if (!ok) add(i, 'bad', `${b.name}: every tile within 2 must be water`, 'allWater');
           break;
         }
         case 'adjMegaOrSuburb':
-          if (!anyAround(i, 1, j => terrain[j] === 'megacity' || bld[j] === 'small_suburb')) add(i, 'bad', `${b.name} must be next to a Mega City or another Suburb`);
+          if (!anyAround(i, 1, j => terrain[j] === 'megacity' || bld[j] === 'small_suburb')) add(i, 'bad', `${b.name} must be next to a Mega-city or another Suburb`, 'suburb');
           break;
         case 'adjRail':
-          if (!anyAround(i, 1, j => Bd(j)?.isRail || rail[j])) add(i, 'warn', `${b.name} should be placed by rails`);
+          if (!anyAround(i, 1, j => Bd(j)?.isRail || rail[j])) add(i, 'warn', `${b.name} should be placed by rails`, 'rail');
           break;
       }
     }
@@ -225,7 +242,7 @@ export function analyze(plan, settings) {
     if (b.gameKey === 'filter_array_1' && !owns(settings, FILTER_ARRAY_ANYWHERE)) {
       const [x, y] = xy(i);
       if (!N4.some(([dx, dy]) => inside(x + dx, y + dy) && T(idx(x + dx, y + dy))?.settlement)) {
-        c.poll = 0; add(i, 'warn', `${b.name} cleans nothing unless it touches a town or village`);
+        c.poll = 0; add(i, 'warn', `${b.name} cleans nothing unless it touches a town or village`, 'filterArray');
       }
     }
     // Pavement under a cleaner adds its bonus % to the pollution it clears (rounded per building, as in game).
@@ -242,15 +259,15 @@ export function analyze(plan, settings) {
     if (b.radiusKind !== 'farm') continue;
     const r = effRadius(b, settings); let fields = 0, shared = 0;
     around(i, r, j => {
-      if (bld[j] || pave[j] || !b.tiles.includes(terrain[j])) return;
+      if (bld[j] || pave[j] || landmark[j] || !b.tiles.includes(terrain[j])) return;
       if (fieldOwner.has(j)) { shared++; return; }
       fieldOwner.set(j, i); fields++;
     });
     const per = (b.fieldFood || 1) * (settings.upgrades?.farmImplements ? 2 : 1);
     c.income.food = fields * per; c.fields = fields;
     c.notes.push(`${fields} farm field${fields === 1 ? '' : 's'}`);
-    if (shared) add(i, 'warn', `${b.name} overlaps another farm on ${shared} tile(s)`);
-    if (!fields) add(i, 'warn', `${b.name} has no free tiles for fields`);
+    if (shared) add(i, 'warn', `${b.name} overlaps another farm on ${shared} tile(s)`, 'farmOverlap');
+    if (!fields) add(i, 'warn', `${b.name} has no free tiles for fields`, 'farmFields');
   }
   // Lumber mills: need Forest in range.
   for (const i of list) {
@@ -258,7 +275,7 @@ export function analyze(plan, settings) {
     if (b.radiusKind !== 'lumber') continue;
     let k = 0; around(i, effRadius(b, settings), j => { if (T(j)?.forest || Bd(j)?.forest) k++; });
     c.forests = k; c.notes.push(`${k} forest tile(s) in range`);
-    if (!k) { add(i, 'bad', `${b.name} has no Forest within ${effRadius(b, settings)} tile(s)`); c.income.lumber = 0; }
+    if (!k) { add(i, 'bad', `${b.name} has no Forest within ${effRadius(b, settings)} tile(s)`, 'lumber'); c.income.lumber = 0; }
   }
   // Foundries: steel from Iron Mines in range (hybrid counts double). Each mine feeds one foundry,
   // or two with Faster Iron Mines (hrac_income_stats.js: countedBy capped at upgrade 36's value).
@@ -275,11 +292,11 @@ export function analyze(plan, settings) {
       if (used >= mineCap) { shared++; return; }
       mineUses.set(j, used + 1); mines += v;
     });
-    if (shared && !mines) add(i, 'warn', `${b.name}: its iron mines already feed another foundry`);
+    if (shared && !mines) add(i, 'warn', `${b.name}: its iron mines already feed another foundry`, 'foundry');
     c.mines = mines;
     if (b.steelPerMine) c.income.steel = (c.income.steel || 0) + mines * b.steelPerMine;
     c.notes.push(`${mines} iron mine(s) feeding`);
-    if (!mines && !shared) add(i, 'warn', `${b.name} has no Iron Mines within 3 tiles`);
+    if (!mines && !shared) add(i, 'warn', `${b.name} has no Iron Mines within 3 tiles`, 'foundry');
   }
   // Stone conveyors: +200% to adjacent stone mines (no stacking).
   const boosted = new Set();

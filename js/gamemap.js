@@ -21,9 +21,9 @@ export const TILE_TO_TERRAIN = {
 // Terrain the game has that the wiki catalog didn't.
 export const EXTRA_TERRAIN = [
   { id: 'sand', name: 'Sand', color: '#d9c48f', group: 'land' },
-  { id: 'goldenisland', name: 'Golden Island', color: '#d9a81f', group: 'resource' },
-  { id: 'titaniumspot', name: 'Titanium Spot', color: '#8fa3b8', group: 'resource' },
-  { id: 'smogvent', name: 'Smog Vent', color: '#5a5550', group: 'special' },
+  { id: 'goldenisland', name: 'Gold Vein (island)', color: '#d9a81f', group: 'resource' },
+  { id: 'titaniumspot', name: 'Titanium', color: '#8fa3b8', group: 'resource' },
+  { id: 'smogvent', name: 'Dense Smog Tile', color: '#5a5550', group: 'special' },
   { id: 'mud', name: 'Mud', color: '#6b5640', group: 'land' },
 ];
 
@@ -32,6 +32,17 @@ const LAND_ORDER = ['golden_field', 'golden_island', 'copper_field', 'gem_field'
   'titan', 'titan_flat', 'rift_big', 'rift', 'lava_rift', 'smog_vent', 'mountain', 'hill', 'swamp_rocks', 'swamp', 'scorched',
   'disrupted_earth', 'rubble1', 'rubble2', 'rubble3', 'rubble4', 'airplane_wreck', 'broken_city_big', 'broken_city_medium',
   'broken_city_small', 'desert', 'sand', 'mud', 'spoiled_forest'];
+
+// Landmarks: story tiles you discover (the game's `artifact` flag, books_story.js ARTIFACTS). Nothing can be
+// built on them. The Old Military Harbor (3) works as a shipyard with a road once found.
+export const LANDMARKS = {
+  1: 'Sky Scraper Ruin', 2: 'Crashed Military Plane', 3: 'Old Military Harbor', 4: 'Derelict Broadcast Tower',
+  5: 'Old Military Base', 6: 'Strangely Populated Bunker', 7: 'Broken Door', 8: 'Strange Ship Wreck', 9: 'Seed Vault',
+  10: 'Victory Arch', 11: 'Decrepit Research Facility', 12: 'Derelict Launch Platform', 13: 'Strange Tower',
+  14: 'Megalithic Monument', 15: 'Suspicious Laboratory', 16: 'Derelict Data Center', 17: 'Ancient Bones',
+};
+export const HARBOR_LANDMARK = 3;
+export const landmarkName = (id) => LANDMARKS[id] || `Landmark ${id}`;
 
 const ROAD_IDS = [null, 'dirt_road', 'paved_road', 'basic_road', 'street_road', 'fast_road', 'eco_road', 'eco_highway', 'super_highway'];
 const SEA_BRIDGES = { 4: 'sea_bridge_t1', 5: 'sea_bridge_t2', 6: 'sea_bridge_t3' };
@@ -79,20 +90,21 @@ function terrainOf(f, x, y) {
  * @returns {{ terrain: string[], bld: (string|null)[], pave: number[], rail: number[], forest: number[], town: number[], w, h, report }}
  *   forest = forest level on the tile (the game's `forest` flag, 1-6; it lowers pollution by that much),
  *   town   = town level on settlement tiles (the game's `mesto`; towns past level 20 pollute),
- *   tflag  = deep water / Eco City / fish / fishing boat bits (see TF in js/income.js).
+ *   tflag  = deep water / Eco City / fish / fishing boat bits (see TF in js/income.js),
+ *   landmark = landmark id on the tile (see LANDMARKS), 0 if none.
  */
 export function gridToPlan(grid, region, buildings) {
   const { w, h } = region;
   const gx0 = region.cx - Math.floor(w / 2), gy0 = region.cy - Math.floor(h / 2);
   const n = w * h;
   const terrain = new Array(n).fill('unknown'), bld = new Array(n).fill(null), pave = new Array(n).fill(0), rail = new Array(n).fill(0);
-  const forest = new Array(n).fill(0), town = new Array(n).fill(0), tflag = new Array(n).fill(0);
+  const forest = new Array(n).fill(0), town = new Array(n).fill(0), tflag = new Array(n).fill(0), landmark = new Array(n).fill(0);
   const byKey = new Map(), byId = new Map(buildings.map((b) => [b.id, b]));
   for (const b of buildings) if (b.gameKey && !b.gameKey.includes(':') && !byKey.has(b.gameKey)) byKey.set(b.gameKey, b.id);
   // The game drops some terrain flags once a building sits on the tile (e.g. an oil rig's oil spot).
   // The building is proof of the terrain, so plain ground/water under a building that needs a special tile takes that tile.
   const GENERIC = new Set(['grass', 'water', 'deepwater', 'forest']);
-  const report = { tiles: 0, buildings: 0, roads: 0, unmatched: {} };
+  const report = { tiles: 0, buildings: 0, roads: 0, landmarks: 0, unmatched: {} };
 
   for (const [x, y, f] of grid) {
     const px = x - gx0, py = y - gy0;
@@ -110,6 +122,8 @@ export function gridToPlan(grid, region, buildings) {
     tflag[i] = (f.deep_water || f.deep_water2 ? 1 : 0) | (f.eco_city ? 2 : 0) | (f.eco_city_2 ? 4 : 0)
       | (f.fish_small ? 8 : 0) | (f.fish ? 16 : 0) | (f.fish_big ? 32 : 0) | (f.fish_huge ? 64 : 0) | (f.ship || f.building_type === 'ship' ? 128 : 0);
     if (t === 'mainsettlement' || t === 'settlement' || t === 'megacity') continue; // town tiles carry their own road
+    // A landmark holds no building; the harbor's road flag is its own (see HARBOR_LANDMARK).
+    if (f.artifact) { landmark[i] = +f.artifact || 1; report.landmarks++; continue; }
     let id = null;
     for (const k in f) {
       if (byKey.has(k) && !NOT_BUILDINGS.test(k) && !(k === 'rails' && f.has_street)) { id = byKey.get(k); break; }
@@ -136,5 +150,5 @@ export function gridToPlan(grid, region, buildings) {
     }
     bld[i] = id;
   }
-  return { terrain, bld, pave, rail, forest, town, tflag, w, h, report };
+  return { terrain, bld, pave, rail, forest, town, tflag, landmark, w, h, report };
 }

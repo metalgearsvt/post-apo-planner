@@ -34,6 +34,7 @@ export function gameIncome(ctx) {
   const { w, h, terrain, pave } = plan;
   const n = w * h;
   const forest = plan.forest || [], town = plan.town || [], tf = plan.tflag || [];
+  const landmark = plan.landmark || []; // landmark tiles aren't open water (the harbor has its own road)
   const conn = (i) => !connected || !!connected[i];
   const xy = (i) => [i % w, (i / w) | 0];
   const near4 = (i, pred) => { const [x, y] = xy(i); return N4.some(([dx, dy]) => { const X = x + dx, Y = y + dy; return X >= 0 && Y >= 0 && X < w && Y < h && pred(Y * w + X); }); };
@@ -72,7 +73,7 @@ export function gameIncome(ctx) {
       add(gold, 'Towns', Math.round(g * T.mult));
     }
     const k = keys[i];
-    if (tf[i] & TF.DEEP) {
+    if (tf[i] & TF.DEEP && !landmark[i]) {
       const clean = !k ? !(tf[i] & TF.SHIP) && terrain[i] !== 'wateroil' : CLEAN_DEEP.includes(k) || (R.shipsSweep && ['ship_big', 'tanker'].includes(k));
       if (clean || (R.shipsSweep && (tf[i] & TF.SHIP))) add(gold, 'Ocean sweep', R.oceanSweep);
     }

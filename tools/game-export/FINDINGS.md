@@ -30,7 +30,8 @@ Check again after a fresh export: `node tools/game-export/export.mjs account` (i
 - After each export (`export.mjs account` builds the profile), in the app load the profile
   (Menu → My account values) **and re-import the map** (Menu → Import game map). Older imported plans lack the
   forest / town / tile-flag layers and undercount everything.
-- The export (`queries/grid.json`) keeps `eco_city_2` and `deep_water2` since this work; earlier exports don't.
+- The export (`queries/grid.json`) keeps every tile flag. Earlier exports kept only a list of flags and dropped, among others,
+  `oil` (sea oil without a rig), `water_rocks_gem`, `ship` and the `*_plus` boost counters.
 
 ## Plan data (js/app.js encode/decode, js/gamemap.js import)
 

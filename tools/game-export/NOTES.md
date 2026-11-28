@@ -38,8 +38,8 @@ The save lives **on the server**, tied to the account. Local storage only holds 
 ### Save import: what's implemented
 
 The planner imports the map, not the save file itself. While the game runs on the emulator, `queries/grid.json` (run by `export.mjs account`) reads the
-decoded map the game keeps in memory (`myGridData`): one `[x, y, {flags}]` row per explored tile, keeping only terrain,
-building, road, rail, pavement and town flags. `js/gamemap.js` turns a region of it into a plan:
+decoded map the game keeps in memory (`myGridData`): one `[x, y, {flags}]` row per explored tile, with every flag the game keeps on the tile (values that are
+undefined, null, false, empty or functions are left out). `js/gamemap.js` turns a region of it into a plan:
 
 - Terrain comes from tile flags, most specific first. Town tiles become settlements, and (0, 0) is the main settlement.
 - A building key on a tile maps to the planner building via its `gameKey`. `has_street = n` becomes road type n

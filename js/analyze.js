@@ -12,10 +12,12 @@ const STONE_MINES = new Set(['stone_mine', 'mk2_stone_mine', 'sea_stone_mine']);
 const SEA = new Set(['water', 'deepwater', 'wateroil', 'gemrock', 'shipwreck']);
 // Roads can go on a Gold Vein in game, but then the vein can't be mined.
 const GOLD_VEINS = new Set(['goldenfield', 'goldenisland']);
+// Other buildings can go on an Oil (water) tile in game, but then the oil can't be drilled.
+const WATER_OIL = 'wateroil';
 
 // Issue categories, for filtering and hiding them in the Issues tab.
 export const ISSUE_KINDS = {
-  tile: 'Wrong tile', landmark: 'Built on a Landmark', roadVein: 'Road on a Gold Vein', road: 'No road connection',
+  tile: 'Wrong tile', landmark: 'Built on a Landmark', roadVein: 'Road on a Gold Vein', oilTile: 'Built on Oil (water)', road: 'No road connection',
   water: 'Too far from water', ironMine: 'Iron Mine without a Foundry', foundry: 'Foundry without Iron Mines',
   conveyor: 'Conveyor without a Stone Mine', lumber: 'Lumber mill without Forest', farmOverlap: 'Farms overlapping',
   farmFields: 'Farm without fields', settleBonus: 'Misses settlement bonus', allWater: 'Needs open water around',
@@ -183,7 +185,8 @@ export function analyze(plan, settings) {
     if (landmark[i]) add(i, 'bad', `${b.name} can't be built on a Landmark`, 'landmark');
     else if (b.isRoad && GOLD_VEINS.has(terrain[i])) add(i, 'warn', `A road is built on a Gold Vein (${b.name})`, 'roadVein');
     else if (b.tiles && b.tiles.length && !b.tiles.includes(terrain[i])) {
-      add(i, 'bad', `${b.name} can't be built on ${t?.name || terrain[i]}`, 'tile');
+      if (terrain[i] === WATER_OIL) add(i, 'warn', `${b.name} is built on an Oil (water) tile`, 'oilTile');
+      else add(i, 'bad', `${b.name} can't be built on ${t?.name || terrain[i]}`, 'tile');
     }
     if (b.lvl && settings.level && b.lvl > settings.level) add(i, 'info', `${b.name} unlocks at Lv ${b.lvl} (you: ${settings.level})`, 'level');
     if (pave[i] && b.pave) {

@@ -1,5 +1,8 @@
 # Reverse-engineering notes and extraction tools
 
+How the game computes power, pollution and income, and how the planner mirrors it: [FINDINGS.md](FINDINGS.md).
+After a fresh export, compare the planner with the game: `node tools/re/check_totals.mjs`.
+
 How `data/game/` was produced, and what we know about the game's save format.
 Raw game files (APK, JS bundle, images) live in `re/`, which git ignores. **Never commit them.**
 

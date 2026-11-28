@@ -1,5 +1,8 @@
 // Layout analysis: placement validation, rule checks, and production totals.
 import { catalog } from './catalog.js';
+import { gameIncome, pollutionGoldMult, TF } from './income.js';
+import { RATES_BASE } from './rates_base.js';
+export { TF };
 
 const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 // Stone Conveyors boost all of these, Sea Stone Mines included (resource_storage.js GetRockBoostBonus).
@@ -50,8 +53,6 @@ export function needsRoad(b, terrainId, settings) {
 const DEEP_WATER_POLLUTION = 2;   // ships.js
 const REQ_ELECTRICITY_LEVEL = 20; // town_levels_config.js: towns pollute past this level
 const MEGA_CITY_FOG_LEVEL = 116;  // mega_town_cities.js
-// Per-tile flags kept from a game map import (plan.tflag), for things the planner terrain doesn't show.
-export const TF = { DEEP: 1, ECO: 2, ECO2: 4 };
 // pollution_clear_purifier.js GetTownPollutionByLevel. `factor` = the Town Cleaner upgrades (from the profile).
 // Eco City and Eco City 2.0 cut a town's pollution by 25% and 35% (towns.js).
 export function townPollution(level, mega, factor = 1, flags = 0) {
@@ -67,6 +68,19 @@ export function townPollution(level, mega, factor = 1, flags = 0) {
 export function townPowerUse(level, mega, { townFactor = 1, townFreeBelow = 0 } = {}) {
   if (level <= REQ_ELECTRICITY_LEVEL || level < townFreeBelow) return 0;
   return Math.round((30 + (level - REQ_ELECTRICITY_LEVEL) * 30) * (mega ? 1.5 : 1) * townFactor);
+}
+
+// Base game rates with the upgrade toggles from Settings (used when no account values are loaded).
+function baseRates(settings) {
+  const up = settings.upgrades || {};
+  if (!up.farmImplements && !up.advSaw) return RATES_BASE;
+  const r = { ...RATES_BASE, b: { ...RATES_BASE.b } };
+  if (up.farmImplements) { r.field *= 2; r.field2 *= 2; }
+  if (up.advSaw) { // Premium mills gather over the Heavy Lumber Mill's radius in game
+    r.b.saw_mill = { ...r.b.saw_mill, draw_radius_rect: 2 };
+    r.b.heavy_lumber_mill = { ...r.b.heavy_lumber_mill, draw_radius_rect: 4 };
+  }
+  return r;
 }
 
 export function analyze(plan, settings) {
@@ -234,7 +248,7 @@ export function analyze(plan, settings) {
     });
     const per = (b.fieldFood || 1) * (settings.upgrades?.farmImplements ? 2 : 1);
     c.income.food = fields * per; c.fields = fields;
-    c.notes.push(`${fields} farm field${fields === 1 ? '' : 's'} × ${per} food`);
+    c.notes.push(`${fields} farm field${fields === 1 ? '' : 's'}`);
     if (shared) add(i, 'warn', `${b.name} overlaps another farm on ${shared} tile(s)`);
     if (!fields) add(i, 'warn', `${b.name} has no free tiles for fields`);
   }
@@ -264,7 +278,7 @@ export function analyze(plan, settings) {
     if (shared && !mines) add(i, 'warn', `${b.name}: its iron mines already feed another foundry`);
     c.mines = mines;
     if (b.steelPerMine) c.income.steel = (c.income.steel || 0) + mines * b.steelPerMine;
-    c.notes.push(`${mines} iron mine(s) feeding${b.steelPerMine ? ` → ${mines * b.steelPerMine} steel` : ' (steel rate not on wiki)'}`);
+    c.notes.push(`${mines} iron mine(s) feeding`);
     if (!mines && !shared) add(i, 'warn', `${b.name} has no Iron Mines within 3 tiles`);
   }
   // Stone conveyors: +200% to adjacent stone mines (no stacking).
@@ -287,7 +301,24 @@ export function analyze(plan, settings) {
     for (const [k, v] of Object.entries(b.cost || {})) if (typeof v === 'number') totals.cost[k] = (totals.cost[k] || 0) + v;
     totals.counts[b.id] = (totals.counts[b.id] || 0) + 1;
   }
-  if (totals.uranium) totals.income.uranium = (totals.income.uranium || 0) + totals.uranium;
+  // Production the way the game works it out (js/income.js); buildings the game data doesn't cover
+  // (custom or wiki-only entries) keep their catalog income.
+  const gi = gameIncome({
+    plan, rates: settings.rates || baseRates(settings),
+    // Buildings that don't need a road produce wherever they are (the game's `ignores_connection`).
+    connected: connected && connected.map((v, j) => (v || (bld[j] && !needsRoad(Bd(j), terrain[j], settings)) ? 1 : 0)),
+    key: (j) => { const b = Bd(j); return b ? (b.isRoad ? b.id : b.gameKey || null) : null; },
+    fieldsOf: (j) => cells.get(j)?.fields || 0,
+    settlement: (j) => !!T(j)?.settlement,
+    water: (j) => !!T(j)?.water,
+  });
+  totals.income = { ...gi.income };
+  for (const i of list) {
+    const c = cells.get(i);
+    if (c.b.gameKey && !c.b.custom) c.income = gi.cell.get(i) || {};
+    else for (const [k, v] of Object.entries(c.income)) if (typeof v === 'number') totals.income[k] = (totals.income[k] || 0) + v;
+  }
+  totals.incomeParts = gi.parts; totals.incomeAccount = gi.account; totals.uraniumDrain = gi.uraniumDrain;
   for (let i = 0; i < n; i++) if (pave[i]) totals.paved++;
   const railB = catalog.bMap.get('rail');
   if (railB) for (let i = 0; i < n; i++) if (rail[i] && bld[i]) { // the rails of a level crossing
@@ -326,6 +357,15 @@ export function analyze(plan, settings) {
   totals.powerParts = { gen: totals.powerGen, use: totals.powerUse, towns: townPower, account: W.account || 0 };
   totals.powerUse += townPower; totals.powerGen += W.account || 0;
   totals.powerAccountParts = W.parts || null;
+
+  // Pollution and power move gold income: +10% at zero pollution, less when either runs high
+  // (pollution_clear_purifier.js GetPolutionPerc). Only with account values, since the game's own
+  // base pollution is part of the account.
+  if (gi.account && totals.income.gold) {
+    totals.goldBeforePollution = totals.income.gold;
+    totals.goldMult = pollutionGoldMult(totals.poll, totals.powerGen - totals.powerUse, gi.account.basePollution);
+    totals.income.gold = Math.round(totals.income.gold * totals.goldMult);
+  }
 
   const rank = { bad: 0, warn: 1, info: 2 };
   issues.sort((a, b) => rank[a.lvl] - rank[b.lvl]);

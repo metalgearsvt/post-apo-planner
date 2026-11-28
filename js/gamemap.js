@@ -79,7 +79,7 @@ function terrainOf(f, x, y) {
  * @returns {{ terrain: string[], bld: (string|null)[], pave: number[], rail: number[], forest: number[], town: number[], w, h, report }}
  *   forest = forest level on the tile (the game's `forest` flag, 1-6; it lowers pollution by that much),
  *   town   = town level on settlement tiles (the game's `mesto`; towns past level 20 pollute),
- *   tflag  = deep water / Eco City bits (see TF in js/analyze.js).
+ *   tflag  = deep water / Eco City / fish / fishing boat bits (see TF in js/income.js).
  */
 export function gridToPlan(grid, region, buildings) {
   const { w, h } = region;
@@ -105,8 +105,10 @@ export function gridToPlan(grid, region, buildings) {
     // Uranium clouds stop a forest from cleaning (hrac_income_stats.js).
     if (f.forest && !f.uranium_cloud) forest[i] = +f.forest || 1;
     if (f.mesto) town[i] = +f.mesto || 0;
-    // Bits as in js/analyze.js TF: 1 deep water, 2 Eco City, 4 Eco City 2.0.
-    tflag[i] = (f.deep_water || f.deep_water2 ? 1 : 0) | (f.eco_city ? 2 : 0) | (f.eco_city_2 ? 4 : 0);
+    // Bits as in js/income.js TF: deep water, Eco City / 2.0, fish, and fishing boats (they're spawned
+    // by shipyards, so they aren't buildings in the plan, but they bring in food).
+    tflag[i] = (f.deep_water || f.deep_water2 ? 1 : 0) | (f.eco_city ? 2 : 0) | (f.eco_city_2 ? 4 : 0)
+      | (f.fish_small ? 8 : 0) | (f.fish ? 16 : 0) | (f.fish_big ? 32 : 0) | (f.fish_huge ? 64 : 0) | (f.ship || f.building_type === 'ship' ? 128 : 0);
     if (t === 'mainsettlement' || t === 'settlement' || t === 'megacity') continue; // town tiles carry their own road
     let id = null;
     for (const k in f) {

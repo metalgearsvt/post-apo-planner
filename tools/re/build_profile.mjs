@@ -16,6 +16,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { buildRecords } from './build_catalog.mjs';
+import { buildRates } from './rates.mjs';
 
 const acc = process.argv[2] || 're/account';
 const baseRaw = process.argv[3] || 're/web/data';
@@ -124,6 +125,11 @@ const profile = {
   baked: ['bigFarms', 'farmImplements', 'farmWatering'],
   pollution: accountPollution(player.player, owned),
   power: accountPower(player.player, owned),
+  rates: buildRates(gameDir, owned, { ...player.player, level: player.level }, {
+    forestIncomeBonus: eff.FOREST_INCOME_BONUS || 0,
+    radius: Object.fromEntries(eff.BUILDINGS.filter((b) => b.draw_radius_rect).map((b) => [b.grid_key, b.draw_radius_rect])),
+    expandRules: J(path.join(baseRaw, 'tables.json')).EXPAND_RULES || [],
+  }),
   buildings,
 };
 fs.writeFileSync(path.join(acc, 'profile.json'), JSON.stringify(profile, null, 1));

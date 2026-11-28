@@ -33,6 +33,7 @@ Raw game files (APK, JS bundle, images) live in `re/`, which git ignores. **Neve
    node tools/re/cdp_extract.mjs <ws> re/web/data/forests.json @tools/re/exprs_forests.json
    node tools/re/normalize.mjs        # -> data/game/*.json
    node tools/re/build_catalog.mjs    # -> js/gamedata.js (what the planner loads)
+   node tools/re/build_rates.mjs      # -> js/rates_base.js (base income rates for js/income.js)
    node tools/re/compare_wiki.mjs     # -> data/game/WIKI_DIFF.md
    ```
    Your own map, for Menu → Import game map… (read-only; contains no account identifiers):

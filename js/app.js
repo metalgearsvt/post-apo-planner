@@ -116,7 +116,7 @@ function analysisSettings() {
   if (!profileActive()) return settings;
   const p = getProfile(), up = { ...settings.upgrades, ...(p.upgrades || {}) };
   for (const k of p.baked || []) up[k] = false;
-  return { ...settings, upgrades: up, pollution: p.pollution, power: p.power };
+  return { ...settings, upgrades: up, pollution: p.pollution, power: p.power, rates: p.rates };
 }
 function reanalyze() { result = analyze(plan, analysisSettings()); }
 // On big plans a full re-check on every pointer move makes painting stutter; it runs once when the stroke ends instead.
@@ -860,6 +860,18 @@ function pollRows(T) {
     <tr><td><b>Total</b></td><td class="n"><b>${sign(T.poll)}</b></td></tr></table>
     ${acc.length ? '' : '<p class="note">The game also adds account-wide amounts (base +100,005, anti-pollution, cleared barrels…). Load your account values (Menu → My account values) to include them.</p>'}`;
 }
+// Where gold comes from, the way the game adds it up (js/income.js).
+function goldRows(T) {
+  const parts = T.incomeParts?.gold || []; if (!parts.length) return '';
+  const acc = T.incomeAccount?.gold || [], food = T.incomeAccount?.food || [];
+  const html = (r) => r.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${sign(v)}</td></tr>`).join('');
+  const mult = T.goldMult && T.goldMult !== 1
+    ? `<tr><td>${T.goldMult > 1 ? 'Zero pollution bonus' : 'Pollution / power penalty'} (×${T.goldMult})</td><td class="n">${sign(T.income.gold - T.goldBeforePollution)}</td></tr>` : '';
+  return `<h3>Gold</h3><table class="kv">${html(parts)}
+    ${acc.length ? `<tr><td colspan="2" class="muted small">Your account, not on the map:</td></tr>${html(acc)}` : ''}
+    ${mult}<tr><td><b>Total</b></td><td class="n"><b>${sign(T.income.gold)}</b></td></tr></table>
+    ${food.length ? `<p class="small muted">Food also includes, from your account: ${food.map(([k, v]) => `${esc(k)} ${sign(v)}`).join(', ')}.</p>` : ''}`;
+}
 function powerRows(T) {
   const P = T.powerParts; if (!P) return '';
   const acc = T.powerAccountParts || [];
@@ -889,9 +901,11 @@ function renderStats() {
       <div class="stat"><div class="k">Buildings</div><div class="v">${T.buildings}</div><div class="small muted">${T.paved} paved tiles</div></div>
       <div class="stat"><div class="k">Farm fields</div><div class="v">${T.fields}</div><div class="small muted">${result.issues.filter(q => q.lvl === 'bad').length} errors · ${result.issues.filter(q => q.lvl === 'warn').length} warnings</div></div>
     </div>
-    ${net < 0 ? '<div class="issue">Power deficit — in game, all incomes drop proportionally until energy is balanced.</div>' : ''}
+    ${net < 0 ? '<div class="issue">Power deficit — in game, gold income drops until power is back above zero.</div>' : ''}
     <h3>Income</h3>
     ${resRows ? `<table class="kv"><tr><th>Resource</th><th class="n">per 9s</th><th class="n">per hour</th></tr>${resRows}</table>` : '<p class="muted small">No production yet.</p>'}
+    ${T.uraniumDrain ? `<p class="small muted">U-Battery drain: −${fmt(T.uraniumDrain)} per 9s</p>` : ''}
+    ${goldRows(T)}
     ${powerRows(T)}
     ${pollRows(T)}
     <h3>Build cost (total)</h3>
@@ -900,7 +914,7 @@ function renderStats() {
     ${issues || '<p class="muted small">No problems found.</p>'}
     <h3>Buildings</h3>
     ${counts ? `<table class="kv">${counts}</table>` : '<p class="muted small">—</p>'}
-    <p class="note">Base values from the community wiki, before upgrades (except the upgrade toggles in Settings) and before the pollution penalty. Gathering radius is treated as a square around the building. Edit any number in Menu → Catalog editor.</p>`;
+    <p class="note">Worked out the way the game does it, from the game's base values (or your account values, Menu → My account values). Without account values, only the upgrade toggles in Settings apply. Buildings that need a road only produce when connected. Edit any number in Menu → Catalog editor.</p>`;
 }
 $('#tab-stats').addEventListener('click', (e) => {
   const it = e.target.closest('.issue[data-i]'); if (!it) return;

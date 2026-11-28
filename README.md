@@ -13,8 +13,8 @@ home screen, and works offline. There's no build step — plain HTML/CSS/JS.
   (level, cost, power, pollution, income, storage, allowed tiles, radius), with the community wiki as a fallback.
 - **Placement checks**: wrong tile type, Coal Plant within 2 of water, Iron Mine needs a Foundry within 3,
   Lumber Mill needs Forest in range, overlapping farms, road connection to a settlement, and more.
-- **Calculations**: net power and pollution (buildings and roads, plus forest tiles, deep water and towns the way
-  the game counts them), income per 9 s / per hour, total build cost, farm fields,
+- **Calculations**: net power, pollution and income per 9 s / per hour worked out the way the game does it
+  (towns, forests, deep water, fishing, road connection, pavement and so on), total build cost, farm fields,
   pavement bonuses, Stone Conveyor and Tanker boosts, upgrade toggles (Big Farms, Advanced Saw, and others).
 - **Catalog editor**: fix numbers the wiki is missing, or add custom buildings and tiles.
 - **Game icons (optional, local only)**: build an icon pack from your own copy of the game and the planner draws

@@ -2,8 +2,8 @@
  "source": {
   "game": "Post Apo Tycoon (studio.powerplay.tycoonwrapper)",
   "app_version": "1.0.67",
-  "bundle": "bundle-cb02d18ace.js",
-  "extracted": "2026-11-26",
+  "bundle": "bundle-d3728d66f5.js",
+  "extracted": "2026-11-28",
   "method": "Read from the running game (guest save, no upgrades) via the WebView DevTools protocol. See tools/game-export/README.md.",
   "notes": [
    "Values are BASE values with zero upgrades.",

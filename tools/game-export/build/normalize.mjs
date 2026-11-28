@@ -1,13 +1,13 @@
-// Turns raw tables pulled from the running game (re/web/data/*.json, made by
-// cdp_extract.mjs) into the tidy, committed dataset in data/game/.
+// Turns raw tables pulled from the running game (tools/game-export/output/base/raw/*.json, made by
+// tools/game-export/export.mjs base) into the tidy, committed dataset in data/game/.
 //
-// usage: node tools/re/normalize.mjs [rawDir=re/web/data] [outDir=data/game]
+// usage: node tools/game-export/build/normalize.mjs [rawDir=tools/game-export/output/base/raw] [outDir=data/game]
 //
-// Only facts (names, numbers, rules) are written out. Game code and art stay in re/.
+// Only facts (names, numbers, rules) are written out. Game code and art stay in tools/game-export/output/.
 import fs from 'node:fs';
 import path from 'node:path';
 
-const rawDir = process.argv[2] || 're/web/data';
+const rawDir = process.argv[2] || 'tools/game-export/output/base/raw';
 const outDir = process.argv[3] || 'data/game';
 const tables = JSON.parse(fs.readFileSync(path.join(rawDir, 'tables.json'), 'utf8'));
 const levels = JSON.parse(fs.readFileSync(path.join(rawDir, 'levels.json'), 'utf8'));
@@ -218,7 +218,7 @@ const source = {
   app_version: meta.app_version || '1.0.67',
   bundle: meta.bundle || 'bundle-cb02d18ace.js',
   extracted: meta.extracted || new Date().toISOString().slice(0, 10),
-  method: 'Read from the running game (guest save, no upgrades) via the WebView DevTools protocol. See tools/re/README.md.',
+  method: 'Read from the running game (guest save, no upgrades) via the WebView DevTools protocol. See tools/game-export/README.md.',
   notes: [
     'Values are BASE values with zero upgrades.',
     'level null = not unlocked by town level (shop, event or story only).',

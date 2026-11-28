@@ -1,12 +1,12 @@
 // Converts a map exported from the game into a planner plan.
 //
-// Input: the per-tile list produced by tools/re/cdp_extract.mjs with tools/re/exprs_grid.json:
+// Input: the per-tile list produced by tools/game-export/export.mjs account (query tools/game-export/queries/grid.json):
 //   { grid: [[x, y, { flag: value, ... }], ...] }   (or just the array)
 // Each tile's flags are the game's own keys: terrain (hill, water, golden_field…), building keys
 // (coal_plant, golden_mine_2…), has_street = road type, rails, pavement, mesto = town, etc.
 // Game coordinates are centred on the main settlement at (0, 0).
 
-// Game tile key -> planner terrain id (also used by tools/re/build_catalog.mjs).
+// Game tile key -> planner terrain id (also used by tools/game-export/build/build_catalog.mjs).
 export const TILE_TO_TERRAIN = {
   grass: 'grass', desert: 'desert', sand: 'sand', hill: 'hill', mountain: 'mountain',
   golden_field: 'goldenfield', golden_island: 'goldenisland', copper_field: 'copperfield', gem_field: 'gemfield',

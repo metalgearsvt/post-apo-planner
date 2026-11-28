@@ -1,7 +1,7 @@
 # Findings: matching the planner to the game
 
 Reference notes from reverse-engineering how Post Apo Tycoon 1.0.67 computes power, pollution and income,
-and how the planner now mirrors it. Game source references are files in the split bundle (`re/web/src/`,
+and how the planner now mirrors it. Game source references are files in the split bundle (`tools/game-export/output/base/src/`,
 git-ignored; see [README.md](README.md) for how to get it).
 
 ## Where things stand (Nov 26 snapshot, map and account read at the same moment)
@@ -15,7 +15,7 @@ git-ignored; see [README.md](README.md) for how to get it).
 | Lumber, stone, chips, oil, uranium | — | — | exact |
 | Steel | 252,610 | 252,050 | +0.2% (mine-sharing order, see below) |
 
-Check again after a fresh export: `node tools/re/check_totals.mjs` (planner vs `re/account/player.json`).
+Check again after a fresh export: `node tools/game-export/export.mjs account` (it ends with the planner-vs-game totals; `build/check_totals.mjs` alone re-runs them).
 
 ## Getting data out of the game: emulator only
 
@@ -27,10 +27,10 @@ Check again after a fresh export: `node tools/re/check_totals.mjs` (planner vs `
   system image exposes the WebView.
 - Not worth pursuing: calling the game server with the session token (account risk, likely against terms);
   the local save (`localStorage` `hrac` / `gridData`) is only reachable through the same DevTools.
-- After each export: `node tools/re/build_profile.mjs`, then in the app load the profile
+- After each export (`export.mjs account` builds the profile), in the app load the profile
   (Menu → My account values) **and re-import the map** (Menu → Import game map). Older imported plans lack the
   forest / town / tile-flag layers and undercount everything.
-- The export (`exprs_grid.json`) keeps `eco_city_2` and `deep_water2` since this work; earlier exports don't.
+- The export (`queries/grid.json`) keeps `eco_city_2` and `deep_water2` since this work; earlier exports don't.
 
 ## Plan data (js/app.js encode/decode, js/gamemap.js import)
 
@@ -44,14 +44,14 @@ Check again after a fresh export: `node tools/re/check_totals.mjs` (planner vs `
 Painting terrain clears `forest`, `town` and `tflag` on that tile. Fishing boats (`building_type: 'ship'`, no
 `ship` flag) are spawned by shipyards, so they're a flag, not a building.
 
-## Account profile (tools/re/build_profile.mjs → re/account/profile.json, private)
+## Account profile (build/build_profile.mjs → output/account/profile.json, private)
 
 - `buildings`: per-building values that differ from base (upgrades applied).
 - `pollution`: `account` (off-map total), `parts`, `townFactor`, `fieldBonus`, `forestBonusPct`, `gameTotal`.
 - `power`: `account`, `parts`, `townFactor`, `townFreeBelow`, `gameNet`.
-- `rates`: everything `js/income.js` needs (`tools/re/rates.mjs`), incl. upgraded gathering radii taken from
+- `rates`: everything `js/income.js` needs (`tools/game-export/build/rates.mjs`), incl. upgraded gathering radii taken from
   `eff_tables.json` (`normalize.mjs` drops `draw_radius_rect`). Base game rates: `js/rates_base.js`
-  (`node tools/re/build_rates.mjs`).
+  (`node tools/game-export/build/build_rates.mjs`).
 - Upgrade value rule (`upgrades.js GetPlayerUpgradeValue`): level × value, or the default when not owned.
   `GetUpgradePercValue(id)` = 1 + 0.01 × that.
 

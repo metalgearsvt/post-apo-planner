@@ -1,0 +1,5 @@
+{
+ "player": "(() => { const h = JSON.parse(JSON.stringify(hrac)); for (const k of [\"name\", \"email\", \"app_level_up_player_id\", \"registered_country\", \"lang\", \"town_names\", \"recentlyVisited\", \"nastavenia\"]) delete h[k]; return h; })()",
+ "level": "GetPlayerLevel()",
+ "upgrade_levels": "upgrades.map(u => [u.id, GetPlayerUpgrade(u)]).filter(([, l]) => l > 0)"
+}

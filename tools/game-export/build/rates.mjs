@@ -2,7 +2,7 @@
 // (hrac_income_stats.js and the helpers it calls), resolved for one account.
 //
 // buildRates(gameDir, owned, player)
-//   gameDir  a normalized game data folder: data/game (base values) or re/account/game (your upgrades)
+//   gameDir  a normalized game data folder: data/game (base values) or tools/game-export/output/account/game (your upgrades)
 //   owned    Map upgrade id -> level (empty for the base game)
 //   player   the account's player object (hrac), or null for the base game. Only account-wide amounts
 //            that aren't on the map come from it (artifacts, upgrade gold, events…).

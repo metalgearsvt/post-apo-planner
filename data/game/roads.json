@@ -4,7 +4,7 @@
   "app_version": "1.0.67",
   "bundle": "bundle-cb02d18ace.js",
   "extracted": "2026-11-26",
-  "method": "Read from the running game (guest save, no upgrades) via the WebView DevTools protocol. See tools/re/README.md.",
+  "method": "Read from the running game (guest save, no upgrades) via the WebView DevTools protocol. See tools/game-export/README.md.",
   "notes": [
    "Values are BASE values with zero upgrades.",
    "level null = not unlocked by town level (shop, event or story only).",

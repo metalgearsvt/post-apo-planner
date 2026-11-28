@@ -1,5 +1,5 @@
 // Production the way the game works it out (hrac_income_stats.js CalculateBlock and the end of the income pass),
-// from the "rates" an account profile carries (tools/re/rates.mjs), or the base game's (js/rates_base.js).
+// from the "rates" an account profile carries (tools/game-export/build/rates.mjs), or the base game's (js/rates_base.js).
 // Buildings only produce when road-connected, except the gold buildings and trees the game counts anyway.
 import { RATES_BASE } from './rates_base.js';
 

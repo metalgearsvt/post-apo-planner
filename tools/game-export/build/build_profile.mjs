@@ -2,15 +2,15 @@
 // on top of the base game data. Import it in the app (Menu > My account values) to get totals that
 // match your game.
 //
-// Input (from reading your logged-in game with cdp_extract.mjs, see tools/re/README.md):
-//   re/account/eff_tables.json   BUILDINGS (+ SUPER_FACTORY_INCOME) with upgrades applied
-//   re/account/eff_getters.json  production / storage / radius getters with upgrades applied
-//   re/account/eff_roads.json, eff_forests.json
-//   re/account/player.json       upgrade levels and town level (identifiers already stripped)
-// plus the base raw data in re/web/data/ (levels.json, meta.json, tables.json for the non-building tables).
+// Input (from reading your logged-in game with tools/game-export/export.mjs account, see tools/game-export/README.md):
+//   tools/game-export/output/account/eff_tables.json   BUILDINGS (+ SUPER_FACTORY_INCOME) with upgrades applied
+//   tools/game-export/output/account/eff_getters.json  production / storage / radius getters with upgrades applied
+//   tools/game-export/output/account/eff_roads.json, eff_forests.json
+//   tools/game-export/output/account/player.json       upgrade levels and town level (identifiers already stripped)
+// plus the base raw data in tools/game-export/output/base/raw/ (levels.json, meta.json, tables.json for the non-building tables).
 //
-// Output: re/account/profile.json (private: keep it out of git; it holds no names, emails or ids).
-// usage: node tools/re/build_profile.mjs [accountDir=re/account] [baseRawDir=re/web/data]
+// Output: tools/game-export/output/account/profile.json (private: keep it out of git; it holds no names, emails or ids).
+// usage: node tools/game-export/build/build_profile.mjs [accountDir=tools/game-export/output/account] [baseRawDir=tools/game-export/output/base/raw]
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -18,8 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { buildRecords } from './build_catalog.mjs';
 import { buildRates } from './rates.mjs';
 
-const acc = process.argv[2] || 're/account';
-const baseRaw = process.argv[3] || 're/web/data';
+const acc = process.argv[2] || 'tools/game-export/output/account';
+const baseRaw = process.argv[3] || 'tools/game-export/output/base/raw';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const J = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 

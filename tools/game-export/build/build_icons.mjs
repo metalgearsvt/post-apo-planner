@@ -1,21 +1,21 @@
 // Builds a LOCAL-ONLY icon pack from your own extracted APK. The game's art is copyrighted:
 // the output folder (icons/game/) is git-ignored and must never be committed or hosted.
 //
-// usage: node tools/re/build_icons.mjs [imagesDir] [imagePreloaderJs] [rawTables]
-//   imagesDir        re/extract/assets/flutter_assets/lib/assets/webview_game/public/images
-//   imagePreloaderJs re/web/src/image_preloader.js   (sprite coordinates, from the game bundle)
-//   rawTables        re/web/data/tables.json          (building/terrain image names)
+// usage: node tools/game-export/build/build_icons.mjs [imagesDir] [imagePreloaderJs] [rawTables]
+//   imagesDir        tools/game-export/output/apk_unpacked/.../images
+//   imagePreloaderJs tools/game-export/output/base/src/image_preloader.js   (sprite coordinates, from the game bundle)
+//   rawTables        tools/game-export/output/base/raw/tables.json        (building/terrain image names)
 //
 // Output: icons/game/manifest.json + the sprite sheets / single images it references.
 // The planner crops sprites in the browser (js/icons.js).
 import fs from 'node:fs';
 import path from 'node:path';
-import { BUILDINGS, TERRAIN } from '../../js/data.js';
+import { BUILDINGS, TERRAIN } from '../../../js/data.js';
 import { TILE_TO_TERRAIN } from './mapping.mjs';
 
-const imagesDir = process.argv[2] || 're/extract/assets/flutter_assets/lib/assets/webview_game/public/images';
-const preloader = process.argv[3] || 're/web/src/image_preloader.js';
-const rawTables = process.argv[4] || 're/web/data/tables.json';
+const imagesDir = process.argv[2] || 'tools/game-export/output/apk_unpacked/assets/flutter_assets/lib/assets/webview_game/public/images';
+const preloader = process.argv[3] || 'tools/game-export/output/base/src/image_preloader.js';
+const rawTables = process.argv[4] || 'tools/game-export/output/base/raw/tables.json';
 const outDir = 'icons/game';
 
 // Sprite sheet name -> file in the APK. Sheets under atlas_new/ aren't shipped in the APK (downloaded later), so

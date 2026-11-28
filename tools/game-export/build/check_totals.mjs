@@ -1,11 +1,11 @@
 // Compares the planner's totals on your whole imported map with what the game showed at the same moment.
-// Reads re/account/grid.json, profile.json and player.json (export them together; see FINDINGS.md).
-// usage: node tools/re/check_totals.mjs [accountDir=re/account]
+// Reads tools/game-export/output/account/grid.json, profile.json and player.json (export them together; see FINDINGS.md).
+// usage: node tools/game-export/build/check_totals.mjs [accountDir=tools/game-export/output/account]
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const acc = process.argv[2] || 're/account';
+const acc = process.argv[2] || 'tools/game-export/output/account';
 const J = (f) => JSON.parse(fs.readFileSync(path.join(acc, f), 'utf8'));
 const profile = J('profile.json'), player = J('player.json').player;
 

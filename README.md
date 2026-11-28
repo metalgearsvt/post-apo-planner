@@ -55,7 +55,7 @@ exported files to move them between devices.
 index.html            app shell
 css/style.css         styles (desktop sidebar, mobile bottom sheet)
 js/data.js            merged catalog: game data over the wiki fallback (+ categories, resources)
-js/gamedata.js        GENERATED from data/game/ by tools/re/build_catalog.mjs
+js/gamedata.js        GENERATED from data/game/ by tools/game-export/build/build_catalog.mjs
 js/data_wiki.js       wiki catalog: fallback values, planner rules and notes (planner ids live here)
 js/catalog.js         merges defaults with user edits
 js/icons.js           optional game icons (local folder or imported pack)
@@ -66,7 +66,7 @@ js/app.js             canvas rendering, input, UI, dialogs
 sw.js                 offline cache
 tools/serve.mjs       local server (LAN-accessible)
 tools/make-icons.mjs  regenerates PNG icons
-tools/re/             game data extraction + catalog generator (see tools/re/README.md)
+tools/game-export/    reads the game on an emulator: your map, account values, base data, icons (see its README)
 data/game/            data mined from the game (JSON) + WIKI_DIFF.md
 ```
 
@@ -80,8 +80,9 @@ where the game data has nothing for that field, mostly per-tile production the g
 come from the wiki. Gathering radius is treated as a square around the building. Anything can still be
 corrected in the in-app Catalog editor.
 
-After re-extracting game data, regenerate the catalog:
+To refresh the game data, your own map and account values, or the icon pack, see
+[tools/game-export/README.md](tools/game-export/README.md). For example, after changing your map in the game:
 
 ```powershell
-node tools/re/normalize.mjs; node tools/re/build_catalog.mjs; node tools/re/compare_wiki.mjs
+node tools/game-export/export.mjs account
 ```

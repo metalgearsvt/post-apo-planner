@@ -33,4 +33,4 @@ export const WIKI_TO_GAME = {
 };
 
 // Game tile key -> planner terrain id, and the extra terrain types: shared with the app's map import.
-export { TILE_TO_TERRAIN, EXTRA_TERRAIN } from '../../js/gamemap.js';
+export { TILE_TO_TERRAIN, EXTRA_TERRAIN } from '../../../js/gamemap.js';

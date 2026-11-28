@@ -2,6 +2,9 @@ node_modules/
 .claude/
 *.log
 
-# Reverse-engineering inputs/outputs (copyrighted game files, never commit)
-/re/
+# Game export: APKs, game code, your account data (copyrighted / private, never commit)
+/tools/game-export/output/
+# Local icon pack built from the APK by the export (copyrighted, never commit)
 /icons/game/
+# Old location of the export output, kept ignored in case it is still on disk
+/re/

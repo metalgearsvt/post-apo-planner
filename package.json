@@ -6,6 +6,11 @@
   "type": "module",
   "scripts": {
     "start": "node tools/serve.mjs 8080",
-    "icons": "node tools/make-icons.mjs"
+    "icons": "node tools/make-icons.mjs",
+    "export": "node tools/game-export/export.mjs",
+    "export:account": "node tools/game-export/export.mjs account",
+    "export:base": "node tools/game-export/export.mjs base",
+    "export:icons": "node tools/game-export/export.mjs icons",
+    "export:check": "node tools/game-export/export.mjs check"
   }
 }

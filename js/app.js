@@ -1258,7 +1258,7 @@ async function iconsDialog() {
     <p class="small">${status}</p>
     <label class="chk" style="font-size:14px"><input type="checkbox" name="use" ${settings.useIcons ? 'checked' : ''}> Show game icons</label>
     <p class="note">The planner doesn't include any game art. To see icons, build them from your own copy of the game
-      (<code>node tools/re/build_icons.mjs</code>, see tools/re/README.md), then on this device use <b>Export icon pack</b> and,
+      (<code>node tools/game-export/export.mjs icons</code>, see tools/game-export/README.md), then on this device use <b>Export icon pack</b> and,
       on your phone, <b>Import icon pack</b>. Packs are for your own use only; please don't share them.</p>`,
     [
       { label: 'Import icon pack…', value: 'import', novalidate: true },
@@ -1284,7 +1284,7 @@ async function iconsDialog() {
   });
 }
 
-// ----- account values (profile built from your own game by tools/re/build_profile.mjs)
+// ----- account values (profile built from your own game by tools/game-export/build/build_profile.mjs)
 async function profileDialog() {
   const p = getProfile();
   const status = !p ? 'Not loaded. Totals use base values (no upgrades) plus the upgrade boxes in Settings.'
@@ -1293,7 +1293,7 @@ async function profileDialog() {
     <p class="small">${status}</p>
     ${p ? `<label class="chk" style="font-size:14px"><input type="checkbox" name="on" ${profileActive() ? 'checked' : ''}> Use my account values</label>` : ''}
     <p class="note">Base game values assume no upgrades. Load the <code>profile.json</code> made from your own game
-      (<code>node tools/re/build_profile.mjs</code>, see tools/re/README.md) so production, power, pollution, costs, ranges and
+      (<code>node tools/game-export/export.mjs account</code>, see tools/game-export/README.md) so production, power, pollution, costs, ranges and
       storage match what you have. It's stored only in this browser. The Inspect panel marks values that come from it.</p>`,
     [{ label: 'Load profile…', value: 'load', novalidate: true },
       ...(p ? [{ label: 'Remove', value: 'remove', cls: 'btn-danger', novalidate: true }] : []),
@@ -1316,7 +1316,7 @@ async function profileDialog() {
   });
 }
 
-// ----- game map import (a map exported from the running game, see tools/re/README.md)
+// ----- game map import (a map exported from the running game, see tools/game-export/README.md)
 async function gameMapDialog(grid, fileName) {
   const B = gridBounds(grid);
   const fits = B.w <= MAX_SIDE && B.h <= MAX_SIDE;

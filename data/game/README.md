@@ -2,7 +2,7 @@
 
 Facts read directly from Post Apo Tycoon **1.0.67** (game bundle `bundle-cb02d18ace.js`, 2026-11-26),
 from a fresh guest save with **no upgrades**, so every number is a base value.
-How it was pulled and how to refresh it: [tools/re/README.md](../../tools/re/README.md).
+How it was pulled and how to refresh it: [tools/game-export/README.md](../../tools/game-export/README.md).
 
 Every file has the same envelope: `{ "source": {...}, "count": N, "data": [...] }`.
 
@@ -28,7 +28,7 @@ Every file has the same envelope: `{ "source": {...}, "count": N, "data": [...] 
 - **`cost: null`** with a `cost_note` means the game calculates the price (by count, tile, or upgrades).
 - **Tile categories**: `Plain`, `Water`, `Special Tiles`; `tiles.only` lists the exact terrain keys allowed.
 - **`key`** is the game's internal id (for example `coal_plant`, `golden_mine_2`). It's what a save file uses, so it's the
-  join key for a future save import. `tools/re/compare_wiki.mjs` has the planner id → game key map (`WIKI_TO_GAME`).
+  join key for a future save import. `tools/game-export/build/compare_wiki.mjs` has the planner id → game key map (`WIKI_TO_GAME`).
 
 ## Upgrade cost formula
 

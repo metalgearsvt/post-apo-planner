@@ -1,5 +1,5 @@
 // Optional game icons. The planner ships WITHOUT game art; icons only appear when the user supplies them:
-//   1. Local folder icons/game/ (built from your own APK by tools/re/build_icons.mjs, git-ignored), or
+//   1. Local folder icons/game/ (built from your own APK by tools/game-export/build/build_icons.mjs, git-ignored), or
 //   2. An icon pack file imported in the app (stored in this browser's IndexedDB), e.g. on a phone.
 // Without either, buildings and terrain are drawn as coloured tiles like before.
 

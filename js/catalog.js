@@ -1,5 +1,5 @@
 // Catalog = game data with wiki fallback (data.js), then optionally the player's own upgraded values
-// (an account profile, see tools/re/build_profile.mjs), then the user's edits and custom entries (localStorage).
+// (an account profile, see tools/game-export/build/build_profile.mjs), then the user's edits and custom entries (localStorage).
 import { TERRAIN, BUILDINGS, CATEGORIES, CAT_COLORS } from './data.js';
 
 const KEY = 'pat.catalog.v1';

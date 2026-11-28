@@ -51,17 +51,20 @@ async function openGame() {
   return { cdp, level: data.level, upgrades: data.upgrades };
 }
 
-// Evaluates {label: expr} in the game and saves the result; fails if any expression threw.
-async function extract(cdp, outFile, exprs) {
+// Evaluates {label: expr} in the game and saves the result. Fails if any expression threw, unless optional
+// (getters: some only work while their event runs, and are simply left out otherwise).
+async function extract(cdp, outFile, exprs, { optional = false } = {}) {
   const { data, missing } = await cdp.evaluate(exprs);
-  if (missing.length) throw new Error(`${path.basename(outFile)}: these could not be read: ${missing.join(', ')}. `
+  if (missing.length && optional) console.log(`  note: not available right now (left out): ${missing.join(', ')}`);
+  else if (missing.length) throw new Error(`${path.basename(outFile)}: these could not be read: ${missing.join(', ')}. `
     + 'The game may have changed (see README "When something breaks").');
   writeJson(outFile, data);
   console.log(`  ${rel(outFile)}  (${Object.keys(data).length} values)`);
   return data;
 }
 const names = (list) => Object.fromEntries(list.map((n) => [n, n]));
-const calls = (list) => Object.fromEntries(list.map((n) => [n, `${n}()`]));
+// Saved under "Name()" keys, which is what build/normalize.mjs looks up.
+const calls = (list) => Object.fromEntries(list.map((n) => [`${n}()`, `${n}()`]));
 
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -78,7 +81,7 @@ async function account() {
     console.log(`  map tiles: ${grid.grid.length.toLocaleString('en-US')}`);
     await extract(cdp, path.join(acc, 'player.json'), query('player.json'));
     await extract(cdp, path.join(acc, 'eff_tables.json'), names(lines('account_tables.txt')));
-    await extract(cdp, path.join(acc, 'eff_getters.json'), calls(lines('getters.txt')));
+    await extract(cdp, path.join(acc, 'eff_getters.json'), calls(lines('getters.txt')), { optional: true });
     await extract(cdp, path.join(acc, 'eff_roads.json'), query('roads.json'));
     await extract(cdp, path.join(acc, 'eff_forests.json'), query('forests.json'));
   } finally { cdp.close(); }
@@ -106,7 +109,7 @@ async function base() {
   }
   try {
     step('Reading the game code');
-    const b = await cdp.scriptSource(/\/bundle-[^/]+\.js/);
+    const b = await cdp.resourceSource(/\/bundle-[^/?]+\.js/);
     if (!b?.source) throw new Error('Could not find the game bundle (bundle-<hash>.js) in the page.');
     fs.mkdirSync(P.base, { recursive: true });
     fs.writeFileSync(P.bundle, b.source);
@@ -117,7 +120,7 @@ async function base() {
     const raw = P.baseRaw;
     await extract(cdp, path.join(raw, 'tables.json'), names(lines('base_tables.txt')));
     await extract(cdp, path.join(raw, 'levels.json'), names(levelConstNames(path.join(P.src, 'town_levels_config.js'))));
-    await extract(cdp, path.join(raw, 'getters.json'), calls(lines('getters.txt')));
+    await extract(cdp, path.join(raw, 'getters.json'), calls(lines('getters.txt')), { optional: true });
     await extract(cdp, path.join(raw, 'roads.json'), query('roads.json'));
     await extract(cdp, path.join(raw, 'forests.json'), query('forests.json'));
     const meta = { app_version: ws ? null : appVersion(), bundle: path.basename(new URL(b.url).pathname), extracted: today() };

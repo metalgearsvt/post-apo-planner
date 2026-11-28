@@ -59,15 +59,23 @@ export class Cdp {
     return { data: out, missing };
   }
 
-  // Source of the first loaded script whose URL matches re.
-  async scriptSource(re) {
-    await this.send('Debugger.enable');
-    await new Promise((r) => setTimeout(r, 1500));
-    const s = this.scripts.find((x) => re.test(x.url || ''));
-    if (!s) return null;
-    const src = await this.send('Debugger.getScriptSource', { scriptId: s.scriptId });
-    await this.send('Debugger.disable');
-    return { url: redact(s.url), source: src.result?.scriptSource };
+  // Content of the first page resource whose URL matches re. (Looked up in the page's resource list, not the debugger's
+  // script list: a script with "//# sourceURL=" comments is listed there under its last such name, not its real URL.)
+  async resourceSource(re) {
+    await this.send('Page.enable');
+    const tree = (await this.send('Page.getResourceTree')).result.frameTree;
+    const find = (ft) => {
+      const r = (ft.resources || []).find((x) => re.test(x.url));
+      if (r) return { frameId: ft.frame.id, url: r.url };
+      for (const ch of ft.childFrames || []) { const f = find(ch); if (f) return f; }
+      return null;
+    };
+    const hit = find(tree);
+    if (!hit) return null;
+    const c = await this.send('Page.getResourceContent', hit);
+    if (!c.result) return null;
+    const source = c.result.base64Encoded ? Buffer.from(c.result.content, 'base64').toString('utf8') : c.result.content;
+    return { url: redact(hit.url), source };
   }
 
   // Full page dump: resources, scripts and web storage. Session tokens are redacted from URLs and the page HTML.

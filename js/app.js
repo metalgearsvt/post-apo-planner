@@ -8,6 +8,7 @@ import { analyze, effRadius, waterRange, needsRoad, ISSUE_KINDS } from './analyz
 import { icons, loadIcons, iconURL, exportPack, importPack, removeImportedPack, connVariant, RIVER, RIVER_TREES, RAILS, FIELDS } from './icons.js';
 import { readGrid, gridBounds, gridToPlan, landmarkName } from './gamemap.js';
 import { loadPlans, savePlans, deletePlan } from './store.js';
+import { findSwapAreas, BASE_SWAP_RANGE } from './swap.js';
 
 // =====================================================================
 // Persistence
@@ -19,6 +20,7 @@ const DEFAULT_SETTINGS = {
   upgrades: { bigFarms: false, farmImplements: false, advSaw: false, roadless: false, farmWatering: false },
   palKind: 'building', collapsed: {}, useIcons: true,
   hiddenIssues: {}, // issue categories (ISSUE_KINDS) hidden from the Issues tab and the map
+  swapRange: BASE_SWAP_RANGE, swapSkipBld: true, swapType: 'wateroil',
 };
 const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let settings = { ...DEFAULT_SETTINGS, ...readJSON(LS.settings, {}) };
@@ -358,6 +360,7 @@ function drawNow() {
     else { ctx.fillStyle = '#ffb02e'; ctx.beginPath(); ctx.arc(X + s * .82, Y + s * .18, Math.max(2, s * .12), 0, 7); ctx.fill(); }
   }
   drawHighlights(far, x0, y0, x1, y1);
+  drawSwap(far, x0, y0, x1, y1);
   // radius overlays: selected building, and ghost under cursor
   const ghost = ghostInfo();
   if (selCell >= 0 && bld[selCell]) drawRadius(selCell, catalog.bMap.get(bld[selCell]), 'rgba(240,166,48,');
@@ -698,8 +701,8 @@ function pointerEnd(e) {
   pointers.delete(e.pointerId);
   if (!gesture) return;
   if (gesture.type === 'pinch') { if (pointers.size === 0) { gesture = null; saveView(); } return; }
-  if (gesture.type === 'pan') { if (gesture.tap && !gesture.moved) inspectCell(cellAt(x, y)); gesture = null; saveView(); return; }
-  if (gesture.type === 'tap') { inspectCell(cellAt(x, y)); gesture = null; return; }
+  if (gesture.type === 'pan') { if (gesture.tap && !gesture.moved && !swapTap(cellAt(x, y))) inspectCell(cellAt(x, y)); gesture = null; saveView(); return; }
+  if (gesture.type === 'tap') { if (!swapTap(cellAt(x, y))) inspectCell(cellAt(x, y)); gesture = null; return; }
   if (gesture.type === 'rect') {
     const { a, b } = rectPreview; rectPreview = null; hud('');
     const w = plan.w, lx = Math.min(a % w, b % w), hx = Math.max(a % w, b % w), ly = Math.min((a / w) | 0, (b / w) | 0), hy = Math.max((a / w) | 0, (b / w) | 0);
@@ -790,9 +793,10 @@ function openPanel() { panel.classList.remove('closed'); }
 function closePanel() { panel.classList.add('closed'); }
 function showTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  for (const n of ['palette', 'stats', 'issues', 'find', 'info']) $('#tab-' + n).hidden = n !== name;
+  for (const n of ['palette', 'stats', 'issues', 'find', 'swap', 'info']) $('#tab-' + n).hidden = n !== name;
   if (name === 'issues') renderIssues();
   if (name === 'find') renderFind();
+  if (name === 'swap') renderSwapForm();
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
 (() => { // drag handle to resize/close sheet
@@ -1167,6 +1171,205 @@ function centerOn(i) {
   view.oy = (isMobile() ? r.height * 0.22 : r.height / 2) - (y + .5) * view.scale;
   draw();
 }
+// Zoom so tiles x0..x1 × y0..y1 fill the visible map area.
+function fitCells(x0, y0, x1, y1) {
+  const r = stage.getBoundingClientRect(), pad = 30;
+  const H = Math.max(r.height - (isMobile() && !panel.classList.contains('closed') ? r.height * 0.58 : 0), 120);
+  view.scale = Math.max(0.5, Math.min(40, Math.min((r.width - pad * 2) / (x1 - x0 + 1), (H - pad * 2) / (y1 - y0 + 1))));
+  view.ox = r.width / 2 - ((x0 + x1 + 1) / 2) * view.scale;
+  view.oy = H / 2 - ((y0 + y1 + 1) / 2) * view.scale;
+  draw(); saveView();
+}
+
+// =====================================================================
+// Swap tab: pull one tile type together into a block with Tile Swappers (js/swap.js)
+// =====================================================================
+const SWAP_AREA_COLORS = ['#ff3bd4', '#00e5ff', '#ffe600', '#7cff4f', '#ff7a1a'];
+const SWAP_SRC = '#4fd8ff', SWAP_DST = '#ffa53d', SWAP_CUR = '#fff23a';
+const swap = { areas: [], sel: -1, step: -1, ran: false, type: null, range: BASE_SWAP_RANGE };
+const swapOn = () => swap.areas.length > 0;
+// Tiles a swapper can't move (as source or destination).
+const fixedTerrain = (id) => id === 'unknown' || !!catalog.tMap.get(id)?.settlement;
+const xy = (i) => `(${i % plan.w}, ${(i / plan.w) | 0})`;
+
+function renderSwapForm() {
+  if (!plan) return;
+  const counts = new Map();
+  for (const t of plan.terrain) counts.set(t, (counts.get(t) || 0) + 1);
+  const opts = [...counts.entries()].filter(([id]) => !fixedTerrain(id)).sort((a, b) => b[1] - a[1]);
+  const cur = counts.has(settings.swapType) ? settings.swapType : opts[0]?.[0];
+  $('#swapType').innerHTML = opts.map(([id, n]) => `<option value="${esc(id)}" ${id === cur ? 'selected' : ''}>${esc(catalog.tMap.get(id)?.name || id)} (${fmt(n)})</option>`).join('');
+  $('#swapRange').value = settings.swapRange;
+  $('#swapSkipBld').checked = settings.swapSkipBld;
+  renderSwap();
+}
+function renderSwap() {
+  const out = $('#swapOut'); if (!out || !plan) return;
+  const tName = catalog.tMap.get(swap.type)?.name || swap.type;
+  if (!swapOn()) {
+    out.innerHTML = (swap.ran ? `<p class="muted small">No spots with at least two movable ${esc(tName)} tiles in range of each other.</p>` : '')
+      + `<p class="note">Finds the densest patches of a tile type and works out how to pull them into one block, as square as possible, with the fewest swappers. A swapper can move a tile anywhere within its range in every direction (a ${2 * settings.swapRange + 1}×${2 * settings.swapRange + 1} square around it). Range is 20 plus your Distant Swapping levels.</p>`;
+    return;
+  }
+  const area = (a, k) => `<button type="button" class="swap-area ${k === swap.sel ? 'on' : ''}" data-area="${k}">
+      <span class="rk" style="color:${SWAP_AREA_COLORS[k % SWAP_AREA_COLORS.length]}">#${k + 1}</span>
+      <span><b>${fmt(a.K)} tiles → ${a.rect.w}×${a.rect.h} block</b>
+      <div class="small muted">${fmt(a.swappers)} swapper${a.swappers === 1 ? '' : 's'} · ${fmt(a.steps.length)} swaps · ${fmt(a.inPlace)} already in place · around ${xy(a.cy * plan.w + a.cx)}</div></span></button>`;
+  if (swap.sel < 0) {
+    out.innerHTML = `<h3>${esc(tName)}: best areas</h3>${swap.areas.map(area).join('')}
+      <p class="note">Tap an area here or on the map to see its swaps.</p>`;
+    return;
+  }
+  const a = swap.areas[swap.sel], MAX_ROWS = 600;
+  const rows = a.steps.slice(0, MAX_ROWS).map((st, k) => `<div class="swap-step ${k === swap.step ? 'cur' : ''}" data-step="${k}">
+      <span>${k + 1}.</span><span><span class="s">${xy(st.src)}</span> → <span class="d">${xy(st.dst)}</span></span>
+      <span class="muted">${st.cost > 1 ? st.cost + ' swappers' : ''}</span></div>`).join('');
+  const far = a.steps.filter(st => st.cost > 1).length;
+  out.innerHTML = `${area(a, swap.sel)}
+    <div class="row" style="margin:6px 0">
+      <button type="button" data-swap="back">← All areas</button>
+      <button type="button" data-swap="prev" title="Previous swap">◀</button><button type="button" data-swap="next" title="Next swap">▶</button>
+      <button type="button" data-swap="apply" title="Make these swaps in the plan (undo with Ctrl+Z)">Apply to plan</button>
+    </div>
+    <p class="small"><span style="color:${SWAP_SRC}">●</span> numbered tiles are the ${esc(tName)} tiles to pick up; <span style="color:${SWAP_DST}">■</span> the same number is where it goes.
+      ${far ? `${far} swap${far === 1 ? '' : 's'} reach past one swapper's range and cost more than one (several hops, or one swap with Infinite Swapping).` : 'Every swap is within one swapper’s range.'}</p>
+    <div class="swap-steps">${rows}${a.steps.length > MAX_ROWS ? `<p class="small muted">…and ${a.steps.length - MAX_ROWS} more (step through them with ▶)</p>` : ''}</div>`;
+}
+function runSwap() {
+  settings.swapType = $('#swapType').value;
+  settings.swapRange = clamp(+$('#swapRange').value, 1, 200);
+  settings.swapSkipBld = $('#swapSkipBld').checked;
+  saveSettings();
+  const want = Math.max(0, parseInt($('#swapWant').value) || 0);
+  swap.areas = findSwapAreas(plan, { type: settings.swapType, range: settings.swapRange, want, skipBuildings: settings.swapSkipBld, isFixed: fixedTerrain, max: 5 });
+  swap.sel = -1; swap.step = -1; swap.ran = true; swap.type = settings.swapType; swap.range = settings.swapRange;
+  renderSwap();
+  if (!swapOn()) { draw(); return; }
+  if (tool !== 'pan' && tool !== 'inspect') setTool('pan'); // so tapping an area on the map picks it
+  const W = swap.areas.map(a => a.win);
+  fitCells(Math.min(...W.map(v => v.x0)), Math.min(...W.map(v => v.y0)), Math.max(...W.map(v => v.x1)), Math.max(...W.map(v => v.y1)));
+}
+function swapSelect(k) {
+  swap.sel = k; swap.step = -1;
+  renderSwap();
+  if (k >= 0) { const { win } = swap.areas[k]; fitCells(win.x0, win.y0, win.x1, win.y1); } else draw();
+}
+function swapStep(k) {
+  const a = swap.areas[swap.sel]; if (!a || !a.steps.length) return;
+  swap.step = (k + a.steps.length) % a.steps.length;
+  const { src, dst } = a.steps[swap.step], w = plan.w;
+  const sx = src % w, sy = (src / w) | 0, dx = dst % w, dy = (dst / w) | 0;
+  fitCells(Math.min(sx, dx) - 3, Math.min(sy, dy) - 3, Math.max(sx, dx) + 3, Math.max(sy, dy) + 3);
+  hud(`Swap ${swap.step + 1} / ${a.steps.length}: ${xy(src)} → ${xy(dst)}`);
+  renderSwap();
+  $('#swapOut .swap-step.cur')?.scrollIntoView({ block: 'nearest' });
+}
+function swapApply() {
+  const a = swap.areas[swap.sel]; if (!a) return;
+  if (!confirm(`Make all ${a.steps.length} swaps in this plan? You can undo it with Ctrl+Z.`)) return;
+  const layers = ['terrain', 'bld', 'pave', 'rail', 'forest', 'town', 'tflag', 'landmark'];
+  beginStroke();
+  for (const { src, dst } of a.steps) for (const l of layers) { const v = plan[l][src]; setCell(src, l, plan[l][dst]); setCell(dst, l, v); }
+  endStroke();
+  toast(`Made ${a.steps.length} swaps (${a.swappers} swappers)`);
+  swapClear();
+}
+function swapClear() {
+  swap.areas = []; swap.sel = -1; swap.step = -1; swap.ran = false;
+  if (!$('#tab-swap').hidden) renderSwapForm();
+  draw();
+}
+// A tap on the map while areas are shown: pick an area, or a swap of the open area. Returns true if used.
+function swapTap(i) {
+  if (!swapOn() || i < 0) return false;
+  const x = i % plan.w, y = (i / plan.w) | 0;
+  const inWin = (a) => x >= a.win.x0 && x <= a.win.x1 && y >= a.win.y0 && y <= a.win.y1;
+  if (swap.sel >= 0) {
+    const k = swap.areas[swap.sel].steps.findIndex(st => st.src === i || st.dst === i);
+    if (k >= 0) { swapStep(k); return true; }
+    if (inWin(swap.areas[swap.sel])) return false;
+  }
+  const k = swap.areas.findIndex(inWin);
+  if (k < 0 || k === swap.sel) return false;
+  swapSelect(k); return true;
+}
+$('#swapFind').addEventListener('click', runSwap);
+$('#swapType').addEventListener('change', (e) => { settings.swapType = e.target.value; saveSettings(); });
+$('#swapOut').addEventListener('click', (e) => {
+  const ar = e.target.closest('[data-area]'); if (ar) { swapSelect(+ar.dataset.area === swap.sel ? -1 : +ar.dataset.area); return; }
+  const st = e.target.closest('[data-step]'); if (st) { swapStep(+st.dataset.step); return; }
+  const act = e.target.closest('[data-swap]')?.dataset.swap;
+  if (act === 'back') swapSelect(-1);
+  if (act === 'prev') swapStep(swap.step < 0 ? -1 : swap.step - 1);
+  if (act === 'next') swapStep(swap.step + 1);
+  if (act === 'apply') swapApply();
+});
+function swapLabel(text, X, Y, col, size) {
+  ctx.font = `700 ${size}px system-ui, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  const tw = ctx.measureText(text).width;
+  ctx.fillStyle = 'rgba(0,0,0,.75)'; ctx.fillRect(X, Y, tw + 8, size + 6);
+  ctx.fillStyle = col; ctx.fillText(text, X + 4, Y + 3);
+}
+function drawSwap(far, x0, y0, x1, y1) {
+  if (!swapOn()) return;
+  const s = view.scale, w = plan.w;
+  const px = (x) => view.ox + x * s, py = (y) => view.oy + y * s;
+  const box = (r, fn) => fn(px(r.x0), py(r.y0), (r.x1 - r.x0 + 1) * s, (r.y1 - r.y0 + 1) * s);
+  const rectBox = (r) => ({ x0: r.x, y0: r.y, x1: r.x + r.w - 1, y1: r.y + r.h - 1 });
+  ctx.save();
+  if (swap.sel < 0) {
+    swap.areas.forEach((a, k) => {
+      const col = SWAP_AREA_COLORS[k % SWAP_AREA_COLORS.length];
+      ctx.fillStyle = col + '1f'; box(a.win, (X, Y, W, H) => ctx.fillRect(X, Y, W, H));
+      ctx.setLineDash([8, 5]); ctx.strokeStyle = col; ctx.lineWidth = 2; box(a.win, (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
+      ctx.setLineDash([]); ctx.lineWidth = 3; box(rectBox(a.rect), (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
+      swapLabel(`#${k + 1}  ${fmt(a.K)} tiles · ${fmt(a.swappers)} swappers`, px(a.win.x0) + 3, py(a.win.y0) + 3, col, 13);
+    });
+    ctx.restore(); return;
+  }
+  const a = swap.areas[swap.sel];
+  // Dim everything outside the gather square.
+  ctx.beginPath(); ctx.rect(view.ox, view.oy, w * s, plan.h * s); box(a.win, (X, Y, W, H) => ctx.rect(X, Y, W, H));
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fill('evenodd');
+  ctx.setLineDash([8, 5]); ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1.5; box(a.win, (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
+  ctx.setLineDash([]); ctx.strokeStyle = SWAP_DST; ctx.lineWidth = Math.max(2, s / 8); box(rectBox(a.rect), (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
+  const c = (i) => [px(i % w) + s / 2, py((i / w) | 0) + s / 2];
+  const vis = (i, j) => {
+    const ax = i % w, ay = (i / w) | 0, bx = j % w, by = (j / w) | 0;
+    return Math.max(ax, bx) >= x0 && Math.min(ax, bx) <= x1 && Math.max(ay, by) >= y0 && Math.min(ay, by) <= y1;
+  };
+  // Dashed lines from each tile to its destination.
+  ctx.setLineDash([Math.max(3, s * 0.3), Math.max(3, s * 0.2)]);
+  ctx.lineWidth = Math.max(1, s / 14); ctx.strokeStyle = 'rgba(255,255,255,.6)';
+  ctx.beginPath();
+  a.steps.forEach((st, k) => { if (k === swap.step || !vis(st.src, st.dst)) return; const [ax, ay] = c(st.src), [bx, by] = c(st.dst); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); });
+  ctx.stroke();
+  if (swap.step >= 0) {
+    const st = a.steps[swap.step], [ax, ay] = c(st.src), [bx, by] = c(st.dst);
+    ctx.strokeStyle = SWAP_CUR; ctx.lineWidth = Math.max(2.5, s / 7);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // Markers: source = cyan circle, destination = orange square, both with the step number once it fits.
+  const r = Math.max(far ? 2.5 : 4, s * 0.42), txt = s >= 14;
+  a.steps.forEach((st, k) => {
+    const cur = k === swap.step;
+    for (const [i, col, round] of [[st.src, SWAP_SRC, true], [st.dst, SWAP_DST, false]]) {
+      const x = i % w, y = (i / w) | 0; if (x < x0 || x > x1 || y < y0 || y > y1) continue;
+      const [X, Y] = c(i);
+      ctx.fillStyle = col; ctx.beginPath();
+      if (round) ctx.arc(X, Y, r, 0, 7); else roundRect(X - r, Y - r, 2 * r, 2 * r, Math.max(1, r * 0.25));
+      ctx.fill();
+      ctx.strokeStyle = cur ? SWAP_CUR : 'rgba(0,0,0,.7)'; ctx.lineWidth = cur ? Math.max(2.5, s / 8) : 1; ctx.stroke();
+      if (txt) {
+        const t = String(k + 1);
+        ctx.fillStyle = '#111'; ctx.font = `700 ${Math.round(Math.min(s * 0.42, (s * 0.95) / (t.length * 0.62)))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(t, X, Y + 0.5);
+      }
+    }
+  });
+  ctx.restore();
+}
 
 // =====================================================================
 // Inspect tab
@@ -1307,7 +1510,7 @@ async function newPlanDialog() {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v | 0 || a));
 
 function switchedPlan(doFit = false) {
-  undoStack = []; redoStack = []; selCell = -1;
+  undoStack = []; redoStack = []; selCell = -1; swapClear();
   if (plan.view && !doFit) Object.assign(view, plan.view);
   hlCache = null; reanalyze(); persistPlan(true); updateChrome(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar();
   if (doFit || !plan.view) fit(); else draw();

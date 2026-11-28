@@ -167,9 +167,9 @@ dialog::backdrop { background: #000a; }
 .dlg header h2 { margin: 0; font-size: 16px; flex: 1; }
 .dlg .body { padding: 12px 14px; overflow: auto; }
 .dlg footer { padding: 10px 14px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
-.dlg label.f { display: grid; gap: 4px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
-.dlg label.f > input, .dlg label.f > select, .dlg label.f > textarea { color: var(--fg); font-size: 14px; }
-.dlg .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dlg label.f, .swap-form label.f { display: grid; gap: 4px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+.dlg label.f > input, .dlg label.f > select, .dlg label.f > textarea, .swap-form label.f > input, .swap-form label.f > select { color: var(--fg); font-size: 14px; }
+.dlg .two, .swap-form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .dlg .three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 600; }
 .btn-danger { color: #ffb3ad; border-color: #6a2a26; }
@@ -243,3 +243,14 @@ textarea.code { width: 100%; min-height: 120px; font: 12px ui-monospace, Consola
 .hlbar .tot { font-weight: 600; white-space: nowrap; }
 .hlbar button { padding: 2px 8px; font-size: 12px; }
 a.bad { color: var(--bad); } a.muted { color: var(--muted); }
+/* Swap tab */
+.swap-form { margin-bottom: 10px; }
+.swap-form label.f { margin-bottom: 8px; }
+.swap-area { display: grid; grid-template-columns: 30px 1fr; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 6px 8px; margin-bottom: 4px; }
+.swap-area .rk { font-weight: 700; font-size: 16px; text-align: center; }
+.swap-area.on { border-color: var(--accent); }
+.swap-steps { max-height: 50vh; overflow: auto; margin: 6px 0; }
+.swap-step { display: grid; grid-template-columns: 34px 1fr auto; gap: 6px; padding: 3px 6px; font-size: 12px; border-radius: 6px; cursor: pointer; }
+.swap-step:hover { background: rgba(255,255,255,.06); }
+.swap-step.cur { background: rgba(255,230,0,.16); }
+.swap-step .s { color: #4fd8ff; font-weight: 700; } .swap-step .d { color: #ffa53d; font-weight: 700; }

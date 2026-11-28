@@ -279,6 +279,22 @@ function overview() {
   return ov.canvas;
 }
 const invalidateOverview = () => { ov = null; };
+// Farm fields come from the analysis, not the plan, so they get their own one-pixel-per-tile layer over the overview,
+// rebuilt whenever the analysis changes.
+const FIELD_COLOR = [228, 196, 84];
+let ovFields = null; // { result, canvas }
+function overviewFields() {
+  if (ovFields?.result !== result) {
+    const c = document.createElement('canvas'); c.width = plan.w; c.height = plan.h;
+    const g = c.getContext('2d'), img = g.createImageData(plan.w, plan.h), d = img.data;
+    for (const i of result.fieldOwner.keys()) {
+      const k = i * 4; d[k] = FIELD_COLOR[0]; d[k + 1] = FIELD_COLOR[1]; d[k + 2] = FIELD_COLOR[2]; d[k + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    ovFields = { result, canvas: c };
+  }
+  return ovFields.canvas;
+}
 function draw() { if (!raf) raf = requestAnimationFrame(drawNow); }
 function drawNow() {
   raf = 0;
@@ -298,6 +314,7 @@ function drawNow() {
   if (far) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(overview(), view.ox, view.oy, w * s, h * s);
+    if (settings.showFields && result) ctx.drawImage(overviewFields(), view.ox, view.oy, w * s, h * s);
     ctx.imageSmoothingEnabled = true;
   }
   if (!far) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {

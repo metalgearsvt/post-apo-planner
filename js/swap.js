@@ -139,7 +139,7 @@ function blockShapes(K) {
   const out = [], MAXSQ = 2;
   const add = (bw, bh, parts, label) => out.push({ bw, bh, parts, label, sq: Math.abs(bw - bh), slack: parts.reduce((n, p) => n + p.w * p.h, 0) - K });
   const cols = Math.ceil(Math.sqrt(K)), rows = Math.ceil(K / cols);
-  for (const [bw, bh] of cols === rows ? [[cols, rows]] : [[cols, rows], [rows, cols]]) add(bw, bh, [{ x: 0, y: 0, w: bw, h: bh }], `${bw}×${bh}`);
+  for (const [bw, bh] of cols === rows ? [[cols, rows]] : [[cols, rows], [rows, cols]]) add(bw, bh, [{ x: 0, y: 0, w: bw, h: bh }], bw * bh === K ? `${bw}×${bh}` : `${bw}×${bh}, ${bw * bh - K} short`);
   for (let a = 1; a * a <= K; a++) {
     const b = K / a;
     if (b !== Math.floor(b) || b - a > MAXSQ || a * b === cols * rows) continue; // not exact, too long, or already in

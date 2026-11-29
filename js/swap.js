@@ -1,5 +1,6 @@
 // Tile Swapper planner: find dense patches of one tile type and work out how to pull them together into a
-// near-square block with as few swappers as possible.
+// compact cluster with as few swappers as possible: square when that's as cheap, otherwise a near-square block
+// with a partial row or column of extras along one side.
 //
 // Game rules used here:
 // - A swap exchanges two tiles. The destination may be anywhere in a (2R+1) × (2R+1) square centred on the
@@ -33,7 +34,8 @@ function prefix(w, h, fn) {
  *               max: how many areas to return }
  * @returns areas, best first: { cx, cy, win, rect, K, inPlace, steps: [{ src, dst, cost }], swappers, found }
  *   win  = the (2R+1)² square around the area centre that tiles are gathered from,
- *   rect = the target block { x, y, w, h }, K = tiles in the finished block, inPlace = already there.
+ *   rect = the target block's bounding box { x, y, w, h },
+ *   parts = the rectangles the block is made of, shape = its size as text ("4×4", "3×3 + 2"), K = tiles in the finished block, inPlace = already there.
  */
 export function findSwapAreas(plan, opts) {
   const { w, h, terrain, bld, landmark } = plan;
@@ -67,7 +69,8 @@ export function findSwapAreas(plan, opts) {
     if (a && a.steps.length) areas.push(a);
   }
   // Gathering everything: biggest block first. Gathering a set number: cheapest first.
-  areas.sort((a, b) => opts.want ? a.swappers - b.swappers || b.K - a.K : b.K - a.K || a.swappers - b.swappers);
+  // Then the squarer block.
+  areas.sort((a, b) => (opts.want ? a.swappers - b.swappers || b.K - a.K : b.K - a.K || a.swappers - b.swappers) || a.sq - b.sq);
   // Neighbouring centres can settle on the same block: keep only the better of any two whose blocks overlap.
   const overlap = (p, q) => p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h;
   const out = [];
@@ -82,46 +85,112 @@ function planArea(plan, cx, cy, R, opts, f) {
   let K = opts.want > 0 ? Math.min(opts.want, found) : found;
   if (K < 2) return null;
 
-  // Block shape: as square as possible (cols × rows, the last row may be short), both orientations, any position
-  // inside the gather square. The positions already holding the most tiles of the type are worked out in full and
-  // the one needing the fewest swappers wins (a block at the edge of the square can leave far tiles out of range).
-  let cands = [];
+  // Every block shape at every position inside the gather square. The positions already holding the most tiles of
+  // the type (overall, and among the squarest shapes) and the most central ones are worked out in full. The one
+  // needing the fewest swappers wins, the squarer shape on a tie: a lopsided cluster that uses a natural clump can
+  // beat a square that has to be built, and a block at the edge of the square can leave far tiles out of range.
+  const byHave = (p, q) => p.have > q.have || (p.have === q.have && p.d < q.d);
+  let top, topSq, central, n;
   for (;;) {
-    const cols = Math.ceil(Math.sqrt(K)), rows = Math.ceil(K / cols);
-    for (const [bw, bh] of cols === rows ? [[cols, rows]] : [[cols, rows], [rows, cols]]) {
-      for (let y = win.y0; y + bh - 1 <= win.y1; y++) for (let x = win.x0; x + bw - 1 <= win.x1; x++) {
-        const x1 = x + bw - 1, y1 = y + bh - 1;
-        if (bw * bh - f.cntBlocked(x, y, x1, y1) < K) continue; // not enough usable tiles
-        const have = Math.min(K, f.cntX(x, y, x1, y1));
-        const d = Math.abs(x + bw / 2 - cx - 0.5) + Math.abs(y + bh / 2 - cy - 0.5);
-        cands.push({ rect: { x, y, w: bw, h: bh }, have, d });
+    const shapes = blockShapes(K), minSq = Math.min(...shapes.map((s) => s.sq));
+    top = topN(12, byHave); topSq = topN(6, byHave); central = topN(4, (p, q) => p.d < q.d || (p.d === q.d && p.have > q.have));
+    n = 0;
+    for (const sh of shapes) {
+      for (let y = win.y0; y + sh.bh - 1 <= win.y1; y++) for (let x = win.x0; x + sh.bw - 1 <= win.x1; x++) {
+        let usable = 0, have = 0;
+        for (const p of sh.parts) {
+          const x0 = x + p.x, y0 = y + p.y, x1 = x0 + p.w - 1, y1 = y0 + p.h - 1;
+          usable += p.w * p.h - f.cntBlocked(x0, y0, x1, y1);
+          have += f.cntX(x0, y0, x1, y1);
+        }
+        if (usable < K) continue; // not enough usable tiles
+        n++;
+        const c = { x, y, sh, have: Math.min(K, have), d: Math.abs(x + sh.bw / 2 - cx - 0.5) + Math.abs(y + sh.bh / 2 - cy - 0.5) };
+        if (top.wants(c)) top.push(c);
+        if (sh.sq === minSq && topSq.wants(c)) topSq.push(c);
+        if (central.wants(c)) central.push(c);
       }
     }
-    if (cands.length || K <= 2) break;
+    if (n || K <= 2) break;
     K = Math.floor(K * 0.9); // the gather square is too blocked for a block this big
   }
-  if (!cands.length) return null;
-  cands.sort((p, q) => q.have - p.have || p.d - q.d);
-  // Also try the most central positions: fewer tiles in place, but often everything stays in range.
-  const tryList = [...cands.slice(0, 10), ...[...cands].sort((p, q) => p.d - q.d || q.have - p.have).slice(0, 4)];
+  if (!n) return null;
   let best = null;
-  for (const c of tryList) {
-    const r = blockSteps(plan, win, R, K, c.rect, c.have, f);
-    if (!best || r.swappers < best.swappers || (r.swappers === best.swappers && c.have > best.inPlace)) best = { ...r, rect: c.rect, inPlace: c.have };
+  for (const c of new Set([...top.a, ...topSq.a, ...central.a])) {
+    const parts = c.sh.parts.map((p) => ({ x: c.x + p.x, y: c.y + p.y, w: p.w, h: p.h }));
+    const rect = { x: c.x, y: c.y, w: c.sh.bw, h: c.sh.bh };
+    const r = blockSteps(plan, win, R, K, parts, c.have, f);
+    if (!best || r.swappers < best.swappers || (r.swappers === best.swappers
+      && (c.sh.sq < best.sq || (c.sh.sq === best.sq && (c.have > best.inPlace || (c.have === best.inPlace && c.sh.slack < best.slack)))))) {
+      best = { ...r, rect, parts, shape: c.sh.label, sq: c.sh.sq, slack: c.sh.slack, inPlace: c.have };
+    }
   }
-  return { cx, cy, win, rect: best.rect, K: best.inPlace + best.steps.length, inPlace: best.inPlace, steps: best.steps, swappers: best.swappers, found };
+  return { cx, cy, win, rect: best.rect, parts: best.parts, shape: best.shape, sq: best.sq, K: best.inPlace + best.steps.length,
+    inPlace: best.inPlace, steps: best.steps, swappers: best.swappers, found };
 }
 
-// The swaps that fill `rect` up to K tiles of the type, `inRect` of which are already there.
-function blockSteps(plan, win, R, K, rect, inRect, f) {
+// Block shapes for K tiles, as rectangles offset inside their bounding box:
+// - the near-square rectangle (cols × rows, the last row may be short), both orientations;
+// - exact, nearly square rectangles of K tiles;
+// - a nearly square core with a partial row or column of extras along one side, anywhere along it (e.g. a 3×3 with
+//   two more under it), the extras always shorter than the side they hang off.
+// sq = how far the bounding box is from square, slack = cells left empty (only the first shape has any).
+function blockShapes(K) {
+  const out = [], MAXSQ = 2;
+  const add = (bw, bh, parts, label) => out.push({ bw, bh, parts, label, sq: Math.abs(bw - bh), slack: parts.reduce((n, p) => n + p.w * p.h, 0) - K });
+  const cols = Math.ceil(Math.sqrt(K)), rows = Math.ceil(K / cols);
+  for (const [bw, bh] of cols === rows ? [[cols, rows]] : [[cols, rows], [rows, cols]]) add(bw, bh, [{ x: 0, y: 0, w: bw, h: bh }], `${bw}×${bh}`);
+  for (let a = 1; a * a <= K; a++) {
+    const b = K / a;
+    if (b !== Math.floor(b) || b - a > MAXSQ || a * b === cols * rows) continue; // not exact, too long, or already in
+    add(a, b, [{ x: 0, y: 0, w: a, h: b }], `${a}×${b}`);
+    if (a !== b) add(b, a, [{ x: 0, y: 0, w: b, h: a }], `${b}×${a}`);
+  }
+  for (let a = 2; a * 2 < K; a++) for (let b = Math.max(2, a - 1); b <= a + 1 && a * b < K; b++) { // core: square or one off
+    const r = K - a * b, label = `${a}×${b} + ${r}`;
+    if (r < a && Math.abs(a - b - 1) <= MAXSQ) { // extras along the top or bottom
+      for (let o = 0; o + r <= a; o++) {
+        add(a, b + 1, [{ x: 0, y: 1, w: a, h: b }, { x: o, y: 0, w: r, h: 1 }], label);
+        add(a, b + 1, [{ x: 0, y: 0, w: a, h: b }, { x: o, y: b, w: r, h: 1 }], label);
+      }
+    }
+    if (r < b && Math.abs(a + 1 - b) <= MAXSQ) { // extras along the left or right
+      for (let o = 0; o + r <= b; o++) {
+        add(a + 1, b, [{ x: 1, y: 0, w: a, h: b }, { x: 0, y: o, w: 1, h: r }], label);
+        add(a + 1, b, [{ x: 0, y: 0, w: a, h: b }, { x: a, y: o, w: 1, h: r }], label);
+      }
+    }
+  }
+  return out;
+}
+
+// Keeps the n best items, `better(p, q)` true when p beats q.
+function topN(n, better) {
+  const a = [];
+  return {
+    a,
+    wants: (c) => a.length < n || better(c, a[a.length - 1]),
+    push(c) {
+      let k = a.length;
+      while (k > 0 && better(c, a[k - 1])) k--;
+      a.splice(k, 0, c);
+      if (a.length > n) a.pop();
+    },
+  };
+}
+
+// The swaps that fill the block (`parts`, a list of rectangles) up to K tiles of the type, `inRect` already there.
+function blockSteps(plan, win, R, K, parts, inRect, f) {
   const { w } = plan;
   // Target tiles: the block's free tiles in reading order, so any gap ends up at the end of the last row.
   const targets = [];
-  const inBlock = (x, y) => x >= rect.x && y >= rect.y && x < rect.x + rect.w && y < rect.y + rect.h;
+  const inBlock = (x, y) => parts.some((p) => x >= p.x && y >= p.y && x < p.x + p.w && y < p.y + p.h);
+  const bx0 = Math.min(...parts.map((p) => p.x)), by0 = Math.min(...parts.map((p) => p.y));
+  const bx1 = Math.max(...parts.map((p) => p.x + p.w)), by1 = Math.max(...parts.map((p) => p.y + p.h));
   let need = K - inRect;
-  for (let y = rect.y; y < rect.y + rect.h && need > 0; y++) for (let x = rect.x; x < rect.x + rect.w && need > 0; x++) {
+  for (let y = by0; y < by1 && need > 0; y++) for (let x = bx0; x < bx1 && need > 0; x++) {
     const i = y * w + x;
-    if (f.isX(i) || f.fixed(i)) continue;
+    if (!inBlock(x, y) || f.isX(i) || f.fixed(i)) continue;
     targets.push(i); need--;
   }
   // Sources: movable tiles of the type in the gather square, outside the block.
@@ -134,9 +203,11 @@ function blockSteps(plan, win, R, K, rect, inRect, f) {
   // one, so they get the block's near side and the close-by tiles fill what is left (all still within range).
   const toBlock = (i) => {
     const x = i % w, y = (i / w) | 0;
-    return Math.max(rect.x - x, x - (rect.x + rect.w - 1), rect.y - y, y - (rect.y + rect.h - 1), 0);
+    let d = Infinity;
+    for (const p of parts) d = Math.min(d, Math.max(p.x - x, x - (p.x + p.w - 1), p.y - y, y - (p.y + p.h - 1), 0));
+    return d;
   };
-  const ctr = (i) => Math.abs((i % w) - (rect.x + (rect.w - 1) / 2)) + Math.abs(((i / w) | 0) - (rect.y + (rect.h - 1) / 2));
+  const ctr = (i) => Math.abs((i % w) - (bx0 + bx1 - 1) / 2) + Math.abs(((i / w) | 0) - (by0 + by1 - 1) / 2);
   const chosen = srcs.map((i) => [i, toBlock(i), ctr(i)]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).slice(0, targets.length)
     .sort((a, b) => b[1] - a[1] || b[2] - a[2]);
   const taken = new Uint8Array(targets.length), steps = [];

@@ -1213,7 +1213,7 @@ function renderSwap() {
   }
   const area = (a, k) => `<button type="button" class="swap-area ${k === swap.sel ? 'on' : ''}" data-area="${k}">
       <span class="rk" style="color:${SWAP_AREA_COLORS[k % SWAP_AREA_COLORS.length]}">#${k + 1}</span>
-      <span><b>${fmt(a.K)} tiles → ${a.rect.w}×${a.rect.h} block</b>
+      <span><b>${fmt(a.K)} tiles → ${esc(a.shape)} block</b>
       <div class="small muted">${fmt(a.swappers)} swapper${a.swappers === 1 ? '' : 's'} · ${fmt(a.steps.length)} swaps · ${fmt(a.inPlace)} already in place · around ${xy(a.cy * plan.w + a.cx)}</div></span></button>`;
   if (swap.sel < 0) {
     out.innerHTML = `<h3>${esc(tName)}: best areas</h3>${swap.areas.map(area).join('')}
@@ -1315,14 +1315,27 @@ function drawSwap(far, x0, y0, x1, y1) {
   const s = view.scale, w = plan.w;
   const px = (x) => view.ox + x * s, py = (y) => view.oy + y * s;
   const box = (r, fn) => fn(px(r.x0), py(r.y0), (r.x1 - r.x0 + 1) * s, (r.y1 - r.y0 + 1) * s);
-  const rectBox = (r) => ({ x0: r.x, y0: r.y, x1: r.x + r.w - 1, y1: r.y + r.h - 1 });
+  // Outline of the block (a rectangle, or one with a partial row or column of extras): every cell edge that
+  // doesn't face another block cell.
+  const outline = (a) => {
+    const inB = (x, y) => a.parts.some((p) => x >= p.x && y >= p.y && x < p.x + p.w && y < p.y + p.h);
+    ctx.beginPath();
+    for (const p of a.parts) for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) {
+      const X = px(x), Y = py(y);
+      if (!inB(x, y - 1)) { ctx.moveTo(X, Y); ctx.lineTo(X + s, Y); }
+      if (!inB(x, y + 1)) { ctx.moveTo(X, Y + s); ctx.lineTo(X + s, Y + s); }
+      if (!inB(x - 1, y)) { ctx.moveTo(X, Y); ctx.lineTo(X, Y + s); }
+      if (!inB(x + 1, y)) { ctx.moveTo(X + s, Y); ctx.lineTo(X + s, Y + s); }
+    }
+    ctx.lineCap = 'square'; ctx.stroke(); ctx.lineCap = 'butt';
+  };
   ctx.save();
   if (swap.sel < 0) {
     swap.areas.forEach((a, k) => {
       const col = SWAP_AREA_COLORS[k % SWAP_AREA_COLORS.length];
       ctx.fillStyle = col + '1f'; box(a.win, (X, Y, W, H) => ctx.fillRect(X, Y, W, H));
       ctx.setLineDash([8, 5]); ctx.strokeStyle = col; ctx.lineWidth = 2; box(a.win, (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
-      ctx.setLineDash([]); ctx.lineWidth = 3; box(rectBox(a.rect), (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
+      ctx.setLineDash([]); ctx.lineWidth = 3; outline(a);
       swapLabel(`#${k + 1}  ${fmt(a.K)} tiles · ${fmt(a.swappers)} swappers`, px(a.win.x0) + 3, py(a.win.y0) + 3, col, 13);
     });
     ctx.restore(); return;
@@ -1332,7 +1345,7 @@ function drawSwap(far, x0, y0, x1, y1) {
   ctx.beginPath(); ctx.rect(view.ox, view.oy, w * s, plan.h * s); box(a.win, (X, Y, W, H) => ctx.rect(X, Y, W, H));
   ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fill('evenodd');
   ctx.setLineDash([8, 5]); ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1.5; box(a.win, (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
-  ctx.setLineDash([]); ctx.strokeStyle = SWAP_DST; ctx.lineWidth = Math.max(2, s / 8); box(rectBox(a.rect), (X, Y, W, H) => ctx.strokeRect(X, Y, W, H));
+  ctx.setLineDash([]); ctx.strokeStyle = SWAP_DST; ctx.lineWidth = Math.max(2, s / 8); outline(a);
   const c = (i) => [px(i % w) + s / 2, py((i / w) | 0) + s / 2];
   const vis = (i, j) => {
     const ax = i % w, ay = (i / w) | 0, bx = j % w, by = (j / w) | 0;

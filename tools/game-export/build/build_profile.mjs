@@ -105,6 +105,16 @@ function accountPower(h, owned) {
   };
 }
 
+// Tile Swapper range (the game's own GetTileSwapRange: TileSwapRange + Distant Swapping levels) and whether
+// Infinite Swapping (295) is owned. The Swap tab starts at this range.
+function swapInfo(owned) {
+  const g = J(path.join(acc, 'eff_getters.json'))['GetTileSwapRange()'];
+  const upgrades = J('data/game/upgrades.json').data;
+  const val = (id) => (owned.get(id) || 0) * (upgrades.find((u) => u.id === id)?.value || 0);
+  const range = Number.isFinite(g) ? g : J('data/game/constants.json').data.TileSwapRange + val(293) + val(369);
+  return { range, infinite: (owned.get(295) || 0) > 0 };
+}
+
 // 3. Planner upgrade toggles. Effects already in the numbers above are "baked" and the toggles are ignored,
 //    so they can't be counted twice. The others come from what you own.
 const player = J(path.join(acc, 'player.json'));
@@ -123,6 +133,7 @@ const profile = {
     owned: Object.fromEntries(CHECKED.filter((id) => owned.get(id) > 0).map((id) => [id, true])),
   },
   baked: ['bigFarms', 'farmImplements', 'farmWatering'],
+  swap: swapInfo(owned),
   pollution: accountPollution(player.player, owned),
   power: accountPower(player.player, owned),
   rates: buildRates(gameDir, owned, { ...player.player, level: player.level }, {

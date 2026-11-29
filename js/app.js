@@ -20,7 +20,8 @@ const DEFAULT_SETTINGS = {
   upgrades: { bigFarms: false, farmImplements: false, advSaw: false, roadless: false, farmWatering: false },
   palKind: 'building', collapsed: {}, useIcons: true,
   hiddenIssues: {}, // issue categories (ISSUE_KINDS) hidden from the Issues tab and the map
-  swapRange: BASE_SWAP_RANGE, swapSkipBld: true, swapType: 'wateroil',
+  swapRangeSet: null, // a swapper range typed in by hand; null = your account's range, or the base 20
+  swapSkipBld: true, swapType: 'wateroil',
 };
 const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let settings = { ...DEFAULT_SETTINGS, ...readJSON(LS.settings, {}) };
@@ -1192,6 +1193,17 @@ const swapOn = () => swap.areas.length > 0;
 const fixedTerrain = (id) => id === 'unknown' || !!catalog.tMap.get(id)?.settlement;
 const xy = (i) => `(${i % plan.w}, ${(i / plan.w) | 0})`;
 
+// Swapper range: the one typed in by hand, else your account's (from the account values file), else the base 20.
+const accountSwapRange = () => (profileActive() && getProfile()?.swap?.range) || null;
+const swapRangeNow = () => settings.swapRangeSet ?? accountSwapRange() ?? BASE_SWAP_RANGE;
+function renderSwapRangeNote() {
+  const acc = accountSwapRange(), el = $('#swapRangeNote');
+  el.hidden = !acc;
+  if (!acc) return;
+  el.innerHTML = +$('#swapRange').value === acc
+    ? `Range ${acc} is from your account values${acc > BASE_SWAP_RANGE ? ` (${BASE_SWAP_RANGE} + ${acc - BASE_SWAP_RANGE} from Distant Swapping)` : ''}.`
+    : `Your account's range is ${acc}. <a href="#" data-swap="acct-range">Use it</a>`;
+}
 function renderSwapForm() {
   if (!plan) return;
   const counts = new Map();
@@ -1199,7 +1211,8 @@ function renderSwapForm() {
   const opts = [...counts.entries()].filter(([id]) => !fixedTerrain(id)).sort((a, b) => b[1] - a[1]);
   const cur = counts.has(settings.swapType) ? settings.swapType : opts[0]?.[0];
   $('#swapType').innerHTML = opts.map(([id, n]) => `<option value="${esc(id)}" ${id === cur ? 'selected' : ''}>${esc(catalog.tMap.get(id)?.name || id)} (${fmt(n)})</option>`).join('');
-  $('#swapRange').value = settings.swapRange;
+  $('#swapRange').value = swapRangeNow();
+  renderSwapRangeNote();
   $('#swapSkipBld').checked = settings.swapSkipBld;
   renderSwap();
 }
@@ -1208,7 +1221,7 @@ function renderSwap() {
   const tName = catalog.tMap.get(swap.type)?.name || swap.type;
   if (!swapOn()) {
     out.innerHTML = (swap.ran ? `<p class="muted small">No spots with at least two movable ${esc(tName)} tiles in range of each other.</p>` : '')
-      + `<p class="note">Finds the densest patches of a tile type and works out how to pull them into one block, as square as possible, with the fewest swappers. A swapper can move a tile anywhere within its range in every direction (a ${2 * settings.swapRange + 1}×${2 * settings.swapRange + 1} square around it). Range is 20 plus your Distant Swapping levels.</p>`;
+      + `<p class="note">Finds the densest patches of a tile type and works out how to pull them into one block, as square as possible, with the fewest swappers. A swapper can move a tile anywhere within its range in every direction (a ${2 * swapRangeNow() + 1}×${2 * swapRangeNow() + 1} square around it). Range is 20 plus your Distant Swapping levels.</p>`;
     return;
   }
   const area = (a, k) => `<button type="button" class="swap-area ${k === swap.sel ? 'on' : ''}" data-area="${k}">
@@ -1237,12 +1250,14 @@ function renderSwap() {
 }
 function runSwap() {
   settings.swapType = $('#swapType').value;
-  settings.swapRange = clamp(+$('#swapRange').value, 1, 200);
+  const range = clamp(+$('#swapRange').value || swapRangeNow(), 1, 200);
+  settings.swapRangeSet = range === (accountSwapRange() ?? BASE_SWAP_RANGE) ? null : range;
+  $('#swapRange').value = range; renderSwapRangeNote();
   settings.swapSkipBld = $('#swapSkipBld').checked;
   saveSettings();
   const want = Math.max(0, parseInt($('#swapWant').value) || 0);
-  swap.areas = findSwapAreas(plan, { type: settings.swapType, range: settings.swapRange, want, skipBuildings: settings.swapSkipBld, isFixed: fixedTerrain, max: 5 });
-  swap.sel = -1; swap.step = -1; swap.ran = true; swap.type = settings.swapType; swap.range = settings.swapRange;
+  swap.areas = findSwapAreas(plan, { type: settings.swapType, range, want, skipBuildings: settings.swapSkipBld, isFixed: fixedTerrain, max: 5 });
+  swap.sel = -1; swap.step = -1; swap.ran = true; swap.type = settings.swapType; swap.range = range;
   renderSwap();
   if (!swapOn()) { draw(); return; }
   if (tool !== 'pan' && tool !== 'inspect') setTool('pan'); // so tapping an area on the map picks it
@@ -1295,6 +1310,11 @@ function swapTap(i) {
 }
 $('#swapFind').addEventListener('click', runSwap);
 $('#swapType').addEventListener('change', (e) => { settings.swapType = e.target.value; saveSettings(); });
+$('#swapRange').addEventListener('input', renderSwapRangeNote);
+$('#swapRangeNote').addEventListener('click', (e) => {
+  if (!e.target.closest('[data-swap="acct-range"]')) return;
+  e.preventDefault(); settings.swapRangeSet = null; saveSettings(); $('#swapRange').value = swapRangeNow(); renderSwapRangeNote();
+});
 $('#swapOut').addEventListener('click', (e) => {
   const ar = e.target.closest('[data-area]'); if (ar) { swapSelect(+ar.dataset.area === swap.sel ? -1 : +ar.dataset.area); return; }
   const st = e.target.closest('[data-step]'); if (st) { swapStep(+st.dataset.step); return; }
@@ -1642,7 +1662,7 @@ function textToKv(s) {
   }
   return o;
 }
-function afterCatalogChange() { invalidateOverview(); reanalyze(); renderPalette(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar(); updateChrome(); draw(); }
+function afterCatalogChange() { invalidateOverview(); reanalyze(); renderPalette(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar(); updateChrome(); if (!$('#tab-swap').hidden) renderSwapForm(); draw(); }
 
 async function editBuildingDialog(b, backToCatalog = false) {
   const isNew = !b;

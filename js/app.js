@@ -47,7 +47,7 @@ function encodePlan(p) {
   const tl = []; p.town.forEach((v, i) => { if (v) tl.push([i, v]); });
   const tf = []; p.tflag.forEach((v, i) => { if (v) tf.push([i, v]); });
   const lm = []; p.landmark.forEach((v, i) => { if (v) lm.push([i, v]); });
-  return { id: p.id, name: p.name, w: p.w, h: p.h, t, b, p: pv, x: rx, f: fl, tl, tf, lm, updated: Date.now(), view: p.view };
+  return { id: p.id, name: p.name, w: p.w, h: p.h, t, b, p: pv, x: rx, f: fl, tl, tf, lm, updated: Date.now(), view: p.view, ...(p.src ? { src: p.src } : {}) };
 }
 function decodePlan(e) {
   const n = e.w * e.h;
@@ -61,7 +61,7 @@ function decodePlan(e) {
   const town = new Array(n).fill(0); for (const [i, v] of e.tl || []) if (i < n) town[i] = v;
   const tflag = new Array(n).fill(0); for (const [i, v] of e.tf || []) if (i < n) tflag[i] = v;
   const landmark = new Array(n).fill(0); for (const [i, v] of e.lm || []) if (i < n) landmark[i] = v;
-  return { id: e.id, name: e.name, w: e.w, h: e.h, terrain, bld, pave, rail, forest, town, tflag, landmark, view: readJSON(LS.views, {})[e.id] || e.view };
+  return { id: e.id, name: e.name, w: e.w, h: e.h, terrain, bld, pave, rail, forest, town, tflag, landmark, view: readJSON(LS.views, {})[e.id] || e.view, ...(e.src ? { src: e.src } : {}) };
 }
 function makePlan(name, w, h, fill = 'grass', withMain = true) {
   const n = w * h;
@@ -2093,20 +2093,39 @@ async function gameMapDialog(grid, fileName) {
       (${fmt(B.w)} × ${fmt(B.h)} tiles); your main settlement is at (0, 0).</p>
     <p class="note">${fits ? 'Filled in with the whole map. Change the centre or size to bring in only an area.'
       : `Plans are at most ${MAX_SIDE} × ${MAX_SIDE} tiles, so pick the area to bring in.`} Unexplored tiles become "Unexplored".</p>
+    <label class="chk" style="font-size:13px;margin-bottom:8px"><input type="checkbox" name="replace"> Replace the open plan, <b>${esc(plan.name)}</b>, instead of making a new one</label>
+    <p class="note" data-replace-note hidden>Everything in ${esc(plan.name)} is overwritten by the imported map${plan.src ? ' (the area it was last imported from is filled in)' : ''}.</p>
     <label class="f">Plan name<input name="name" required value="${esc(fileName.replace(/\.json$/i, '') || 'Game map')}"></label>
     <div class="two"><label class="f">Centre x<input name="cx" type="number" value="${CX}" required></label>
     <label class="f">Centre y<input name="cy" type="number" value="${CY}" required></label></div>
     <div class="two"><label class="f">Width (tiles)<input name="w" type="number" min="3" max="${MAX_SIDE}" value="${W}" required></label>
     <label class="f">Height (tiles)<input name="h" type="number" min="3" max="${MAX_SIDE}" value="${H}" required></label></div>`,
-    [{ label: 'Cancel', value: null, novalidate: true }, { label: 'Create plan', cls: 'btn-primary', collect: (f) => Object.fromEntries(new FormData(f)) }]);
+    [{ label: 'Cancel', value: null, novalidate: true }, { label: 'Create plan', cls: 'btn-primary', collect: (f) => Object.fromEntries(new FormData(f)) }],
+    (d, form) => {
+      // Ticking "replace" swaps the name (and, if this plan came from an import, the area) to the open plan's,
+      // and unticking puts back what was there; the submit button follows.
+      const chk = form.elements.replace, btn = form.querySelector('footer .btn-primary'), note = form.querySelector('[data-replace-note]');
+      const keys = ['name', 'cx', 'cy', 'w', 'h'];
+      const fresh = Object.fromEntries(keys.map(k => [k, form.elements[k].value]));
+      const mine = { name: plan.name, ...(plan.src || {}) };
+      chk.addEventListener('change', () => {
+        const src = chk.checked ? { ...fresh, ...mine } : fresh;
+        for (const k of keys) form.elements[k].value = src[k];
+        btn.textContent = chk.checked ? 'Replace plan' : 'Create plan';
+        note.hidden = !chk.checked;
+      });
+    });
   if (!v) return;
   const region = { cx: +v.cx | 0, cy: +v.cy | 0, w: clamp(+v.w, 3, MAX_SIDE), h: clamp(+v.h, 3, MAX_SIDE) };
   const r = gridToPlan(grid, region, catalog.buildings);
+  const replace = v.replace === 'on';
   persistPlan(true);
-  plan = { id: uid(), name: v.name || 'Game map', w: r.w, h: r.h, terrain: r.terrain, bld: r.bld, pave: r.pave, rail: r.rail, forest: r.forest, town: r.town, tflag: r.tflag, landmark: r.landmark };
-  switchedPlan(true);
+  const sameSize = replace && plan.w === r.w && plan.h === r.h;
+  plan = { id: replace ? plan.id : uid(), name: v.name || 'Game map', w: r.w, h: r.h, terrain: r.terrain, bld: r.bld, pave: r.pave, rail: r.rail, forest: r.forest, town: r.town, tflag: r.tflag, landmark: r.landmark,
+    src: region, ...(sameSize && plan.view ? { view: plan.view } : {}) };
+  switchedPlan(!sameSize); // a same-size replace keeps where you were looking
   const odd = Object.entries(r.report.unmatched);
-  toast(`Imported ${fmt(r.report.buildings)} buildings, ${fmt(r.report.roads)} roads and ${r.report.landmarks} landmarks` + (odd.length ? ` (${odd.length} unknown building type(s) skipped)` : ''), 5000);
+  toast(`${replace ? 'Replaced the plan: imported' : 'Imported'} ${fmt(r.report.buildings)} buildings, ${fmt(r.report.roads)} roads and ${r.report.landmarks} landmarks` + (odd.length ? ` (${odd.length} unknown building type(s) skipped)` : ''), 5000);
   if (odd.length) console.warn('Map import: building types with no catalog entry', r.report.unmatched);
 }
 {

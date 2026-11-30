@@ -9,6 +9,8 @@ import { icons, loadIcons, iconURL, exportPack, importPack, removeImportedPack, 
 import { readGrid, gridBounds, gridToPlan, landmarkName } from './gamemap.js';
 import { loadPlans, savePlans, deletePlan } from './store.js';
 import { findSwapAreas, BASE_SWAP_RANGE } from './swap.js';
+import { rectFrom, tilesInRect, packPattern, evaluate } from './blueprint.js';
+import { RECIPES } from './recipes.js';
 
 // =====================================================================
 // Persistence
@@ -22,6 +24,7 @@ const DEFAULT_SETTINGS = {
   hiddenIssues: {}, // issue categories (ISSUE_KINDS) hidden from the Issues tab and the map
   swapRangeSet: null, // a swapper range typed in by hand; null = your account's range, or the base 20
   swapSkipBld: true, swapType: 'wateroil',
+  bpRecipe: 'copper_saf', bpOpts: {}, bpSkipBld: true, // Layout tab (blueprints)
 };
 const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let settings = { ...DEFAULT_SETTINGS, ...readJSON(LS.settings, {}) };
@@ -178,7 +181,7 @@ function changed(save = true) {
   reanalyze();
   if (save) persistPlan();
   updateChrome();
-  renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar();
+  renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar(); bpRefresh();
   draw();
 }
 
@@ -362,6 +365,7 @@ function drawNow() {
   }
   drawHighlights(far, x0, y0, x1, y1);
   drawSwap(far, x0, y0, x1, y1);
+  drawBlueprint(far, x0, y0, x1, y1);
   // radius overlays: selected building, and ghost under cursor
   const ghost = ghostInfo();
   if (selCell >= 0 && bld[selCell]) drawRadius(selCell, catalog.bMap.get(bld[selCell]), 'rgba(240,166,48,');
@@ -589,7 +593,7 @@ function drawRadius(i, b, rgba) {
   ctx.strokeStyle = rgba + '.9)'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.strokeRect(X + 1, Y + 1, W - 2, H - 2); ctx.setLineDash([]);
 }
 function ghostInfo() {
-  if (hoverCell < 0 || isTouch || tool === 'pan' || tool === 'inspect' || rectPreview || pointers.size) return null;
+  if (hoverCell < 0 || isTouch || tool === 'pan' || tool === 'inspect' || rectPreview || pointers.size || bpCaptures()) return null;
   if (tool === 'build') { const b = catalog.bMap.get(selBuilding); return { i: hoverCell, b: b?.isPavement ? null : b }; }
   return { i: hoverCell, b: null };
 }
@@ -625,7 +629,7 @@ stage.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, { x, y });
   if (pointers.size === 2) {
     // second finger: switch to pinch, undo any stroke in progress
-    cancelStroke(); rectPreview = null;
+    cancelStroke(); rectPreview = null; bp.drag = null;
     const [a, b] = [...pointers.values()];
     gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
     return;
@@ -633,6 +637,10 @@ stage.addEventListener('pointerdown', (e) => {
   if (pointers.size > 2) return;
   const i = cellAt(x, y);
   const panBtn = e.button === 1 || e.button === 2 || spaceDown;
+  if (!panBtn && bpCaptures() && (e.button === 0 || e.pointerType !== 'mouse')) {
+    if (bp.phase === 'select') { if (i < 0) return; gesture = { type: 'bpRect' }; bp.drag = { a: i, b: i }; draw(); return; }
+    gesture = { type: 'bpTap', x, y, sx: x, sy: y }; return; // place the layout (a drag pans instead)
+  }
   if (tool === 'pan' || panBtn) { gesture = { type: 'pan', x, y, sx: x, sy: y, moved: false, tap: !panBtn }; return; }
   if (tool === 'inspect') { gesture = { type: 'tap', x, y, sx: x, sy: y, moved: false }; return; }
   if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -648,7 +656,7 @@ stage.addEventListener('pointerdown', (e) => {
 stage.addEventListener('pointermove', (e) => {
   const [x, y] = localXY(e);
   if (!pointers.has(e.pointerId)) {
-    if (e.pointerType === 'mouse') { const i = cellAt(x, y); if (i !== hoverCell) { hoverCell = i; hoverHud(i); draw(); } }
+    if (e.pointerType === 'mouse') { const i = cellAt(x, y); if (i !== hoverCell) { hoverCell = i; hoverHud(i); if (bp.phase === 'place') bpMoveTo(i); draw(); } }
     return;
   }
   pointers.set(e.pointerId, { x, y });
@@ -666,10 +674,11 @@ stage.addEventListener('pointermove', (e) => {
     if (Math.hypot(x - gesture.sx, y - gesture.sy) > 6) gesture.moved = true;
     draw(); return;
   }
-  if (gesture.type === 'tap') { if (Math.hypot(x - gesture.sx, y - gesture.sy) > 8) { gesture = { type: 'pan', x, y, sx: x, sy: y, moved: true }; } return; }
+  if (gesture.type === 'tap' || gesture.type === 'bpTap') { if (Math.hypot(x - gesture.sx, y - gesture.sy) > 8) { gesture = { type: 'pan', x, y, sx: x, sy: y, moved: true }; } return; }
   const i = cellAt(x, y);
   if (e.pointerType === 'mouse' && i !== hoverCell) { hoverCell = i; hoverHud(i); }
   if (gesture.type === 'rect') { if (i >= 0) { rectPreview.b = i; draw(); } return; }
+  if (gesture.type === 'bpRect') { if (i >= 0) { bp.drag.b = i; draw(); } return; }
   if (gesture.type === 'paint') {
     if (i === gesture.last) return;
     // fill the line between cells so fast drags don't skip
@@ -704,6 +713,8 @@ function pointerEnd(e) {
   if (gesture.type === 'pinch') { if (pointers.size === 0) { gesture = null; saveView(); } return; }
   if (gesture.type === 'pan') { if (gesture.tap && !gesture.moved && !swapTap(cellAt(x, y))) inspectCell(cellAt(x, y)); gesture = null; saveView(); return; }
   if (gesture.type === 'tap') { if (!swapTap(cellAt(x, y))) inspectCell(cellAt(x, y)); gesture = null; return; }
+  if (gesture.type === 'bpTap') { gesture = null; bpPin(cellAt(x, y)); return; }
+  if (gesture.type === 'bpRect') { const { a, b } = bp.drag; bp.drag = null; gesture = null; hud(''); bpSetArea(rectFrom(plan.w, a, b)); return; }
   if (gesture.type === 'rect') {
     const { a, b } = rectPreview; rectPreview = null; hud('');
     const w = plan.w, lx = Math.min(a % w, b % w), hx = Math.max(a % w, b % w), ly = Math.min((a / w) | 0, (b / w) | 0), hy = Math.max((a / w) | 0, (b / w) | 0);
@@ -715,7 +726,7 @@ function pointerEnd(e) {
   if (gesture.type === 'paint') { endStroke(); gesture = null; }
 }
 stage.addEventListener('pointerup', pointerEnd);
-stage.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); if (gesture?.type === 'paint') cancelStroke(); gesture = null; rectPreview = null; draw(); });
+stage.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); if (gesture?.type === 'paint') cancelStroke(); gesture = null; rectPreview = null; bp.drag = null; draw(); });
 stage.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && !pointers.size) { hoverCell = -1; hoverHud(-1); draw(); } });
 stage.addEventListener('contextmenu', (e) => e.preventDefault());
 stage.addEventListener('wheel', (e) => {
@@ -733,6 +744,8 @@ window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (k === ' ') { spaceDown = true; e.preventDefault(); return; }
+  if (bp.phase !== 'idle' && k === 'escape') { bpClear(); return; }
+  if (bp.variants.length > 1 && (bp.phase === 'place' || bp.phase === 'placed') && k === 'r') { bpTurn(); return; }
   const map = { h: 'pan', b: 'build', t: 'terrain', p: 'pave', e: 'erase', i: 'inspect' };
   if (map[k]) setTool(map[k]);
   else if (k === 'r') toggleRect();
@@ -794,7 +807,8 @@ function openPanel() { panel.classList.remove('closed'); }
 function closePanel() { panel.classList.add('closed'); }
 function showTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  for (const n of ['palette', 'stats', 'issues', 'find', 'swap', 'info']) $('#tab-' + n).hidden = n !== name;
+  for (const n of ['palette', 'stats', 'issues', 'find', 'swap', 'layout', 'info']) $('#tab-' + n).hidden = n !== name;
+  if (name === 'layout') renderLayout();
   if (name === 'issues') renderIssues();
   if (name === 'find') renderFind();
   if (name === 'swap') renderSwapForm();
@@ -1405,6 +1419,227 @@ function drawSwap(far, x0, y0, x1, y1) {
 }
 
 // =====================================================================
+// Layout tab: select an area, pick up the tiles a recipe uses, and place a compact layout built from them
+// (js/blueprint.js does the work, js/recipes.js says what to build). The map shows a ghost of the layout.
+// =====================================================================
+// phase: idle → select (drag an area) → ready (tiles found) → place (ghost follows the pointer) → placed (pinned)
+const bp = { phase: 'idle', rect: null, drag: null, sources: [], skipped: 0, variants: [], vi: 0, at: null, ev: null };
+const BP_SRC = '#4fd8ff', BP_SEL = '#ffffff';
+const bpCaptures = () => bp.phase === 'select' || bp.phase === 'place' || bp.phase === 'placed';
+const bpRecipe = () => RECIPES.find((r) => r.id === settings.bpRecipe) || RECIPES[0];
+function bpOpts() {
+  const r = bpRecipe(), o = {};
+  for (const opt of r.options || []) {
+    const ids = opt.choices(catalog).map((c) => c[0]), v = settings.bpOpts[r.id + '.' + opt.key];
+    o[opt.key] = ids.includes(v) ? v : ids.includes(opt.default) ? opt.default : ids[0];
+  }
+  return o;
+}
+const bpLayout = () => bp.variants[bp.vi] || null;
+const bpSrcName = () => { const r = bpRecipe(); return catalog.tMap.get(r.source.terrain)?.name || r.source.label; };
+const bpIsSource = (i) => {
+  const r = bpRecipe();
+  return plan.terrain[i] === r.source.terrain && !plan.landmark[i] && !fixedTerrain(plan.terrain[i]) && !(settings.bpSkipBld && plan.bld[i]);
+};
+const bpMid = () => { const L = bpLayout(); return bp.at && L ? (bp.at.y + ((L.h - 1) >> 1)) * plan.w + bp.at.x + ((L.w - 1) >> 1) : -1; };
+// Find the recipe's tiles in the area and lay out one copy for each.
+function bpSetArea(rect) {
+  const r = bpRecipe();
+  bp.rect = rect;
+  bp.sources = tilesInRect(plan, rect, bpIsSource);
+  bp.skipped = tilesInRect(plan, rect, (i) => plan.terrain[i] === r.source.terrain).length - bp.sources.length;
+  bp.variants = packPattern(r.pattern(bpOpts()), bp.sources.length);
+  bp.vi = 0; bp.at = null; bp.ev = null;
+  bp.phase = 'ready';
+  renderLayout(); draw();
+  toast(bp.sources.length ? `${fmt(bp.sources.length)} ${bpSrcName()} tiles found` : `No ${bpSrcName()} tiles in that area`);
+  if (bp.sources.length && isMobile()) openPanel();
+}
+// Top-left of the layout so that its middle sits on cell i.
+function bpMoveTo(i) {
+  const L = bpLayout(); if (!L || i < 0) return;
+  bp.at = { x: (i % plan.w) - ((L.w - 1) >> 1), y: ((i / plan.w) | 0) - ((L.h - 1) >> 1) };
+  bpEval();
+}
+function bpEval() {
+  const L = bpLayout(); if (!L || !bp.at) { bp.ev = null; return; }
+  bp.ev = evaluate(plan, L, bp.at.x, bp.at.y, {
+    sources: bp.sources, range: swapRangeNow(),
+    isFixed: (i) => !!plan.landmark[i] || fixedTerrain(plan.terrain[i]),
+    canBuild: (id, t) => { const b = catalog.bMap.get(id); return !b?.tiles || b.tiles.includes(t); },
+  });
+}
+function bpPin(i) {
+  if (i < 0 || !bpLayout()) return;
+  bpMoveTo(i); bp.phase = 'placed';
+  renderLayout(); draw();
+  if (isMobile()) openPanel();
+}
+function bpTurn() {
+  if (bp.variants.length < 2) return;
+  const mid = bpMid();
+  bp.vi = (bp.vi + 1) % bp.variants.length;
+  if (mid >= 0) bpMoveTo(mid);
+  renderLayout(); draw();
+}
+// The plan changed under an open layout (undo, painting…): look for the tiles again, keep the spot.
+function bpRefresh() {
+  if (bp.phase === 'idle' || bp.phase === 'select' || !bp.rect) return;
+  const n = bp.sources.length;
+  bp.sources = tilesInRect(plan, bp.rect, bpIsSource);
+  if (bp.sources.length !== n) {
+    const mid = bpMid();
+    bp.variants = packPattern(bpRecipe().pattern(bpOpts()), bp.sources.length); bp.vi = Math.min(bp.vi, Math.max(0, bp.variants.length - 1));
+    if (mid >= 0) bpMoveTo(mid);
+  }
+  bpEval();
+  if (!$('#tab-layout').hidden) renderLayout();
+}
+function bpClear() {
+  Object.assign(bp, { phase: 'idle', rect: null, drag: null, sources: [], skipped: 0, variants: [], vi: 0, at: null, ev: null });
+  if (!$('#tab-layout').hidden) renderLayout();
+  draw();
+}
+const bpCounts = (L) => {
+  const m = new Map(); for (const c of L.cells) if (c.bld) m.set(c.bld, (m.get(c.bld) || 0) + 1);
+  return [...m.entries()];
+};
+function bpApply() {
+  const ev = bp.ev, L = bpLayout(); if (!ev || !L || ev.bad) return;
+  const what = bpCounts(L).map(([id, n]) => `${fmt(n)} × ${catalog.bMap.get(id)?.name || id}`).join(', ');
+  if (!confirm(`Build ${what}`
+    + `${ev.moves.steps.length ? `, after ${fmt(ev.moves.steps.length)} swaps (${fmt(ev.moves.swappers)} swappers)` : ''}`
+    + `${ev.replaced ? `, replacing ${fmt(ev.replaced)} building${ev.replaced === 1 ? '' : 's'}` : ''}? You can undo it with Ctrl+Z.`)) return;
+  // A swap exchanges the two tiles' ground; buildings stay where they are (the layout's tiles get theirs below).
+  const TERRAIN_LAYERS = ['terrain', 'forest', 'town', 'tflag', 'landmark'];
+  beginStroke();
+  for (const { src, dst } of ev.moves.steps) for (const l of TERRAIN_LAYERS) { const v = plan[l][src]; setCell(src, l, plan[l][dst]); setCell(dst, l, v); }
+  for (const c of ev.cells) if (c.cell.bld) { setCell(c.i, 'bld', c.cell.bld); setCell(c.i, 'rail', 0); }
+  bp.phase = 'idle'; // so endStroke's refresh doesn't re-plan the layout just built
+  endStroke();
+  toast(`Built ${what}`);
+  bpClear();
+}
+
+function renderLayout() {
+  const el = $('#tab-layout'); if (!el || !plan) return;
+  const r = bpRecipe(), o = bpOpts(), L = bpLayout(), ev = bp.ev, n = bp.sources.length;
+  const how = isTouch ? 'Tap' : 'Click';
+  const optHTML = (r.options || []).map((opt) => `<label class="f">${esc(opt.label)}<select data-bp-opt="${esc(opt.key)}">`
+    + opt.choices(catalog).map(([id, nm]) => `<option value="${esc(id)}" ${id === o[opt.key] ? 'selected' : ''}>${esc(nm)}</option>`).join('')
+    + '</select></label>').join('');
+  const step = (on, title, body) => `<div class="bp-step ${on ? 'on' : ''}"><h4>${title}</h4>${body}</div>`;
+  const area = bp.rect ? `${bp.rect.x1 - bp.rect.x0 + 1} × ${bp.rect.y1 - bp.rect.y0 + 1}` : '';
+  const s1 = bp.phase === 'select'
+    ? `<p class="small">Drag over the area on the map${isTouch ? ' (two fingers move the map)' : ''}.</p><div class="row"><button type="button" data-bp="cancel">Cancel</button></div>`
+    : (bp.rect ? `<p class="small"><b>${fmt(n)}</b> ${esc(bpSrcName())} tile${n === 1 ? '' : 's'} in the ${area} area${bp.skipped ? ` <span class="muted">(${fmt(bp.skipped)} with buildings left out)</span>` : ''}.</p>` : '')
+      + `<div class="row"><button type="button" data-bp="select" ${bp.rect ? '' : 'class="btn-primary"'}>${bp.rect ? 'Select another area' : 'Select an area'}</button></div>`;
+  let s2 = '';
+  if (bp.rect && n && L) {
+    const counts = bpCounts(L).map(([id, k]) => `${fmt(k)} × ${esc(catalog.bMap.get(id)?.name || id)}`).join(', ');
+    const turn = bp.variants.length > 1 ? `<button type="button" data-bp="turn" title="Another arrangement of the same size (R)">⟳ Turn (${bp.vi + 1}/${bp.variants.length})</button>` : '';
+    let body = `<p class="small">Layout: <b>${L.w} × ${L.h}</b> tiles · ${counts}</p>`;
+    if (bp.phase === 'ready') body += `<div class="row"><button type="button" class="btn-primary" data-bp="place">Pick a spot</button></div>`;
+    else if (bp.phase === 'place') body += `<p class="small">${how} where the middle of the layout should go.</p><div class="row">${turn}<button type="button" data-bp="cancel">Cancel</button></div>`;
+    else if (bp.phase === 'placed' && ev) {
+      const reasons = (lvl) => [...new Set(ev.cells.filter((c) => c.lvl === lvl).map((c) => c.why))].join('; ');
+      const k = ev.moves.steps.length;
+      body += `<p class="small">${k ? `${fmt(k)} swap${k === 1 ? '' : 's'} · <b>${fmt(ev.moves.swappers)}</b> swapper${ev.moves.swappers === 1 ? '' : 's'} (range ${swapRangeNow()})` : 'No swaps needed'}`
+        + `${ev.inPlace ? ` · ${fmt(ev.inPlace)} already in place` : ''}</p>`
+        + (ev.bad ? `<p class="small bp-bad">${fmt(ev.bad)} tile${ev.bad === 1 ? '' : 's'} can’t be used: ${esc(reasons('bad'))}. Move the layout.</p>` : '')
+        + (ev.warn ? `<p class="small bp-warn">${fmt(ev.warn)} building${ev.warn === 1 ? '' : 's'} in the way will be replaced.</p>` : '')
+        + `<p class="small muted">${how} the map to move it.</p>`
+        + `<div class="row">${turn}<button type="button" data-bp="cancel">Cancel</button></div>`
+        + `<div class="row"><button type="button" class="btn-primary" data-bp="apply" ${ev.bad ? 'disabled' : ''}>Apply to plan</button></div>`;
+    }
+    s2 = step(bp.phase === 'ready' || bp.phase === 'place' || bp.phase === 'placed', '2. Place the layout', body);
+  }
+  el.innerHTML = `<div class="bp-form">`
+    + (RECIPES.length > 1
+      ? `<label class="f">Layout<select id="bpRecipe">${RECIPES.map((x) => `<option value="${esc(x.id)}" ${x.id === r.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`
+      : `<h3>${esc(r.name)}</h3>`)
+    + `<p class="note">${esc(r.about)}</p>${optHTML}`
+    + `<label class="chk"><input id="bpSkipBld" type="checkbox" ${settings.bpSkipBld ? 'checked' : ''}> Leave ${esc(bpSrcName())} tiles with buildings alone</label></div>`
+    + step(bp.phase === 'idle' || bp.phase === 'select', '1. Find the tiles', s1) + s2;
+}
+$('#tab-layout').addEventListener('click', (e) => {
+  const act = e.target.closest('[data-bp]')?.dataset.bp; if (!act) return;
+  if (act === 'select') { bpClear(); bp.phase = 'select'; renderLayout(); toast('Drag over an area of the map'); if (isMobile()) closePanel(); }
+  if (act === 'place') { bp.phase = 'place'; bp.at = null; bp.ev = null; renderLayout(); if (isMobile()) closePanel(); }
+  if (act === 'turn') bpTurn();
+  if (act === 'cancel') bpClear();
+  if (act === 'apply') bpApply();
+  draw();
+});
+$('#tab-layout').addEventListener('change', (e) => {
+  const r = bpRecipe();
+  if (e.target.id === 'bpRecipe') { settings.bpRecipe = e.target.value; saveSettings(); bpClear(); return; }
+  if (e.target.id === 'bpSkipBld') settings.bpSkipBld = e.target.checked;
+  const key = e.target.dataset.bpOpt; if (key) settings.bpOpts[r.id + '.' + key] = e.target.value;
+  saveSettings();
+  if (bp.rect) { // same area, new settings: find the tiles and lay them out again, keeping the spot
+    const mid = bpMid(), ph = bp.phase;
+    bpSetArea(bp.rect);
+    if (mid >= 0 && (ph === 'place' || ph === 'placed')) { bp.phase = ph; bpMoveTo(mid); renderLayout(); draw(); }
+  } else renderLayout();
+});
+
+function drawBlueprint(far, x0, y0, x1, y1) {
+  if (bp.phase === 'idle' && !bp.drag) return;
+  const s = view.scale, w = plan.w;
+  const px = (x) => view.ox + x * s, py = (y) => view.oy + y * s;
+  const vis = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  ctx.save();
+  // The area being dragged, or the chosen one.
+  const r = bp.drag ? rectFrom(w, bp.drag.a, bp.drag.b) : bp.rect;
+  const srcs = bp.drag ? tilesInRect(plan, r, bpIsSource) : bp.sources;
+  if (r) {
+    const X = px(r.x0), Y = py(r.y0), W = (r.x1 - r.x0 + 1) * s, H = (r.y1 - r.y0 + 1) * s;
+    if (bp.drag) { ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(X, Y, W, H); hud(`${r.x1 - r.x0 + 1} × ${r.y1 - r.y0 + 1}  ·  ${srcs.length} ${bpSrcName()} tiles`); }
+    ctx.setLineDash([6, 4]); ctx.strokeStyle = BP_SEL; ctx.lineWidth = 2; ctx.strokeRect(X, Y, W, H); ctx.setLineDash([]);
+  }
+  // The tiles picked up: cyan rings (squares when zoomed out).
+  ctx.strokeStyle = BP_SRC; ctx.fillStyle = BP_SRC; ctx.lineWidth = Math.max(1.5, s / 10);
+  for (const i of srcs) {
+    const x = i % w, y = (i / w) | 0; if (!vis(x, y)) continue;
+    if (far) { const d = Math.max(6, s * 1.6); ctx.fillRect(px(x) + s / 2 - d / 2, py(y) + s / 2 - d / 2, d, d); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.strokeRect(px(x) + s / 2 - d / 2, py(y) + s / 2 - d / 2, d, d); continue; }
+    ctx.beginPath(); ctx.arc(px(x) + s / 2, py(y) + s / 2, s * 0.38, 0, 7); ctx.stroke();
+  }
+  // The ghost of the layout.
+  const ev = bp.ev, L = bpLayout();
+  if (ev && L && (bp.phase === 'place' || bp.phase === 'placed')) {
+    if (bp.phase === 'placed' && ev.moves.steps.length) { // where each tile comes from
+      ctx.setLineDash([Math.max(3, s * 0.3), Math.max(3, s * 0.2)]); ctx.lineWidth = Math.max(1, s / 14); ctx.strokeStyle = 'rgba(255,255,255,.6)';
+      ctx.beginPath();
+      for (const { src, dst } of ev.moves.steps) { ctx.moveTo(px(src % w) + s / 2, py((src / w) | 0) + s / 2); ctx.lineTo(px(dst % w) + s / 2, py((dst / w) | 0) + s / 2); }
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    for (const c of ev.cells) {
+      const { x, y } = c; if (!vis(x, y)) continue;
+      const X = px(x), Y = py(y), b = c.cell.bld && catalog.bMap.get(c.cell.bld);
+      if (c.cell.terrain) { ctx.globalAlpha = 0.85; ctx.fillStyle = catalog.tMap.get(c.cell.terrain)?.color || '#c97634'; ctx.fillRect(X, Y, s, s); }
+      if (b) {
+        ctx.globalAlpha = 0.7;
+        if (far) { ctx.fillStyle = bColor(b); ctx.fillRect(X + s * 0.15, Y + s * 0.15, s * 0.7, s * 0.7); }
+        else drawBuilding(b, c.i, x, y, X, Y, s, 1, true);
+      }
+      ctx.globalAlpha = 1;
+      if (c.lvl !== 'ok') {
+        const col = c.lvl === 'bad' ? '255,45,30' : '255,170,40';
+        ctx.fillStyle = `rgba(${col},.3)`; ctx.fillRect(X, Y, s, s);
+        if (!far) { ctx.strokeStyle = `rgb(${col})`; ctx.lineWidth = Math.max(1, s / 12); ctx.strokeRect(X + 1, Y + 1, s - 2, s - 2); }
+      }
+    }
+    // Outline: yellow while following the pointer, green once pinned, red when it can't go there.
+    const X = px(bp.at.x), Y = py(bp.at.y);
+    ctx.setLineDash([8, 5]); ctx.strokeStyle = ev.bad ? '#ff4b3e' : bp.phase === 'placed' ? '#7cff4f' : '#ffe600'; ctx.lineWidth = 2;
+    ctx.strokeRect(X, Y, L.w * s, L.h * s); ctx.setLineDash([]);
+    swapLabel(`${L.w} × ${L.h}${ev.moves.steps.length ? ` · ${fmt(ev.moves.swappers)} swappers` : ''}${ev.bad ? ` · ${ev.bad} blocked` : ''}`, X, Y - 22, ev.bad ? '#ff6b5e' : '#fff', 13);
+  }
+  ctx.restore();
+}
+
+// =====================================================================
 // Inspect tab
 // =====================================================================
 // Where a building's numbers come from: mined game data, with wiki values only as a fallback.
@@ -1543,7 +1778,7 @@ async function newPlanDialog() {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v | 0 || a));
 
 function switchedPlan(doFit = false) {
-  undoStack = []; redoStack = []; selCell = -1; swapClear();
+  undoStack = []; redoStack = []; selCell = -1; swapClear(); bpClear();
   if (plan.view && !doFit) Object.assign(view, plan.view);
   hlCache = null; reanalyze(); persistPlan(true); updateChrome(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar();
   if (doFit || !plan.view) fit(); else draw();

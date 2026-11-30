@@ -25,6 +25,10 @@ home screen, and works offline. There's no build step — plain HTML/CSS/JS.
   the pollution that isn't on the map (base +100,005, anti-pollution, cleared barrels…), so the total matches the game's.
 - **Import your game map**: Menu → Import game map… turns a map exported from the game into a plan
   (the whole map, or any area of it up to 1000 × 1000 tiles; buildings, roads, rails and pavement included).
+- **Layouts (blueprints)**: the Layout tab finds a tile type in an area you drag out, packs a compact layout built from
+  those tiles, and shows a ghost you place on the map, with the swaps and swappers needed to move the tiles in.
+  First recipe: each Copper tile gets a building (Heavy Foundry by default) and its own four Space Age Factories.
+  The generic parts live in `js/blueprint.js`; recipes are plain data in `js/recipes.js`.
 - **Phone ↔ desktop**: share codes (copy/paste text) or export/import JSON files.
 - Touch: pinch to zoom, drag to paint, a Pan tool for one-finger moving. Desktop: wheel zoom and keyboard shortcuts.
 
@@ -60,6 +64,8 @@ js/data_wiki.js       wiki catalog: fallback values, planner rules and notes (pl
 js/catalog.js         merges defaults with user edits
 js/icons.js           optional game icons (local folder or imported pack)
 js/gamemap.js         converts an exported game map into a plan
+js/blueprint.js       area selection, compact pattern packing, placement checks (generic)
+js/recipes.js         Layout tab recipes (copper + Space Age Factories)
 js/store.js           saved plans (IndexedDB, localStorage fallback)
 js/analyze.js         placement rules and totals
 js/app.js             canvas rendering, input, UI, dialogs

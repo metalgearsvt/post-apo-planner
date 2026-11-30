@@ -77,6 +77,12 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .tabs { display: flex; border-bottom: 1px solid var(--line); }
 .tab { flex: 1; border: none; border-radius: 0; background: none; padding: 10px 4px; color: var(--muted); border-bottom: 2px solid transparent; }
 .tab.active { color: var(--fg); border-bottom-color: var(--accent); }
+.panel-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.panel-head .ph-back { background: none; border: none; color: var(--muted); padding: 4px 6px 4px 0; }
+.panel-head .ph-back:hover { color: var(--fg); }
+.tool-card { display: grid; grid-template-columns: 30px 1fr auto; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 10px; margin-bottom: 6px; }
+.tool-card .ic { font-size: 20px; text-align: center; }
+.tool-card b { display: block; }
 .tab-body { flex: 1; overflow: auto; padding: 10px; min-height: 0; -webkit-overflow-scrolling: touch; }
 
 /* palette */

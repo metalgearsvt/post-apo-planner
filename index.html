@@ -38,11 +38,12 @@
         <button class="tab active" data-tab="palette">Palette</button>
         <button class="tab" data-tab="stats">Totals</button>
         <button class="tab" data-tab="issues">Issues <span id="issueBadge" class="badge" hidden></span></button>
-        <button class="tab" data-tab="find">Find</button>
-        <button class="tab" data-tab="swap">Swap</button>
-        <button class="tab" data-tab="layout">Layout</button>
-        <button class="tab" data-tab="info">Inspect</button>
+        <button class="tab" data-tab="tools">Tools</button>
       </nav>
+      <div class="panel-head" id="panelHead" hidden>
+        <button type="button" id="panelBack" class="ph-back"></button>
+        <b id="panelTitle"></b>
+      </div>
       <div class="tab-body" id="tab-palette">
         <div class="seg" id="palKind">
           <button data-kind="building" class="active">Buildings</button>
@@ -57,6 +58,7 @@
       </div>
       <div class="tab-body" id="tab-stats" hidden></div>
       <div class="tab-body" id="tab-issues" hidden></div>
+      <div class="tab-body" id="tab-tools" hidden></div>
       <div class="tab-body" id="tab-find" hidden>
         <input id="findSearch" type="search" placeholder="Find buildings or tiles on this map…" autocomplete="off" style="width:100%;margin-bottom:8px">
         <div id="findList"></div>

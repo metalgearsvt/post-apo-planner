@@ -750,7 +750,7 @@ window.addEventListener('keydown', (e) => {
   if (map[k]) setTool(map[k]);
   else if (k === 'r') toggleRect();
   else if (k === 'f') fit();
-  else if (k === 'escape') { selCell = -1; renderInfo(); draw(); }
+  else if (k === 'escape') { selCell = -1; renderInfo(); draw(); leaveInspect(); }
   else if (k === 'delete' || k === 'backspace') { if (selCell >= 0) { beginStroke(); removeBuilding(selCell); endStroke(); } }
 });
 window.addEventListener('keyup', (e) => { if (e.key === ' ') spaceDown = false; });
@@ -769,6 +769,8 @@ function setTool(t) {
   $$('#tools button').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
   if (t === 'terrain' && settings.palKind !== 'terrain') { settings.palKind = 'terrain'; renderPalette(); }
   if (t === 'build' && settings.palKind !== 'building') { settings.palKind = 'building'; renderPalette(); }
+  if (t === 'inspect') { showTab('info'); if (isMobile()) openPanel(); }
+  else leaveInspect();
   updateChrome(); draw();
 }
 function toggleRect() { rectMode = !rectMode; $('#btnRect').classList.toggle('active', rectMode); toast(rectMode ? 'Rectangle mode: drag to fill an area' : 'Brush mode'); }
@@ -805,15 +807,51 @@ function updateChrome() {
 const panel = $('#panel');
 function openPanel() { panel.classList.remove('closed'); }
 function closePanel() { panel.classList.add('closed'); }
+// Four fixed tabs. Find / Swap / Layout live under Tools (a launcher list, then the tool with a back
+// button), and Inspect is not a tab at all: it opens over whatever tab you were on when you inspect a tile.
+const TABS = { palette: 'Palette', stats: 'Totals', issues: 'Issues', tools: 'Tools' };
+const PANEL_TOOLS = [
+  { id: 'find', icon: '🔎', name: 'Find', desc: 'Locate buildings or tiles on this map' },
+  { id: 'swap', icon: '⇄', name: 'Swap', desc: 'Plan Tile Swapper moves to gather a tile type into a block' },
+  { id: 'layout', icon: '▦', name: 'Layout', desc: 'Select an area and pack a compact layout into it' },
+];
+let curView = 'palette', lastTab = 'palette', lastTool = null;
 function showTab(name) {
-  $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
-  for (const n of ['palette', 'stats', 'issues', 'find', 'swap', 'layout', 'info']) $('#tab-' + n).hidden = n !== name;
+  const isTool = PANEL_TOOLS.some(t => t.id === name);
+  const tab = isTool ? 'tools' : name === 'info' ? null : name;
+  if (tab) lastTab = tab;
+  if (isTool) lastTool = name; else if (name === 'tools') lastTool = null;
+  curView = name;
+  $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  for (const n of ['palette', 'stats', 'issues', 'tools', 'find', 'swap', 'layout', 'info']) $('#tab-' + n).hidden = n !== name;
+  const head = $('#panelHead');
+  head.hidden = !isTool && name !== 'info';
+  if (!head.hidden) {
+    $('#panelBack').textContent = '‹ ' + TABS[lastTab];
+    $('#panelTitle').textContent = isTool ? PANEL_TOOLS.find(t => t.id === name).name : 'Inspect';
+  }
+  if (name === 'tools') renderTools();
   if (name === 'layout') renderLayout();
   if (name === 'issues') renderIssues();
   if (name === 'find') renderFind();
   if (name === 'swap') renderSwapForm();
 }
-$$('.tab').forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
+function leaveInspect() { if (curView === 'info') showTab(lastTab === 'tools' && lastTool ? lastTool : lastTab); }
+function renderTools() {
+  $('#tab-tools').innerHTML = PANEL_TOOLS.map(t => `<button type="button" class="tool-card" data-open="${t.id}">
+    <span class="ic">${t.icon}</span><span><b>${esc(t.name)}</b><span class="muted small">${esc(t.desc)}</span></span><span class="muted">›</span></button>`).join('');
+}
+$('#tab-tools').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) showTab(b.dataset.open); });
+$$('.tab').forEach(t => t.addEventListener('click', () => {
+  const n = t.dataset.tab;
+  // Tools tab: reopen the last tool; tapping it again while in a tool goes back to the list.
+  if (n === 'tools') showTab(PANEL_TOOLS.some(x => x.id === curView) ? 'tools' : lastTool || 'tools');
+  else showTab(n);
+}));
+$('#panelBack').addEventListener('click', () => {
+  if (curView === 'info') { selCell = -1; renderInfo(); draw(); leaveInspect(); }
+  else showTab(lastTab);
+});
 (() => { // drag handle to resize/close sheet
   const hdl = $('#panelHandle'); let sy = null;
   hdl.addEventListener('pointerdown', e => { sy = e.clientY; hdl.setPointerCapture(e.pointerId); });

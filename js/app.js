@@ -745,6 +745,7 @@ window.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (k === ' ') { spaceDown = true; e.preventDefault(); return; }
   if (bp.phase !== 'idle' && k === 'escape') { bpClear(); return; }
+  if (k === 'escape' && curTool()) { closeTool(); return; }
   if (bp.variants.length > 1 && (bp.phase === 'place' || bp.phase === 'placed') && k === 'r') { bpTurn(); return; }
   const map = { h: 'pan', b: 'build', t: 'terrain', p: 'pave', e: 'erase', i: 'inspect' };
   if (map[k]) setTool(map[k]);
@@ -810,11 +811,17 @@ function closePanel() { panel.classList.add('closed'); }
 // Four fixed tabs. Find / Swap / Layout live under Tools (a launcher list, then the tool with a back
 // button), and Inspect is not a tab at all: it opens over whatever tab you were on when you inspect a tile.
 const TABS = { palette: 'Palette', stats: 'Totals', issues: 'Issues', tools: 'Tools' };
+// active(): the tool is showing something on the map. clear(): take it all away again.
 const PANEL_TOOLS = [
-  { id: 'find', icon: '🔎', name: 'Find', desc: 'Locate buildings or tiles on this map' },
-  { id: 'swap', icon: '⇄', name: 'Swap', desc: 'Plan Tile Swapper moves to gather a tile type into a block' },
-  { id: 'layout', icon: '▦', name: 'Layout', desc: 'Select an area and pack a compact layout into it' },
+  { id: 'find', icon: '🔎', name: 'Find', desc: 'Locate buildings or tiles on this map',
+    active: () => hlActive(), clear: () => { $('#findSearch').value = ''; hlClear(); renderFind(); } },
+  { id: 'swap', icon: '⇄', name: 'Swap', desc: 'Plan Tile Swapper moves to gather a tile type into a block',
+    active: () => swap.ran, clear: () => { swapClear(); hud(''); } },
+  { id: 'layout', icon: '▦', name: 'Layout', desc: 'Select an area and pack a compact layout into it',
+    active: () => bp.phase !== 'idle', clear: () => bpClear() },
 ];
+const curTool = () => PANEL_TOOLS.find(t => t.id === curView);
+function closeTool() { curTool()?.clear(); showTab('tools'); }
 let curView = 'palette', lastTab = 'palette', lastTool = null;
 function showTab(name) {
   const isTool = PANEL_TOOLS.some(t => t.id === name);
@@ -826,6 +833,7 @@ function showTab(name) {
   for (const n of ['palette', 'stats', 'issues', 'tools', 'find', 'swap', 'layout', 'info']) $('#tab-' + n).hidden = n !== name;
   const head = $('#panelHead');
   head.hidden = !isTool && name !== 'info';
+  $('#panelClose').hidden = !isTool;
   if (!head.hidden) {
     $('#panelBack').textContent = '‹ ' + TABS[lastTab];
     $('#panelTitle').textContent = isTool ? PANEL_TOOLS.find(t => t.id === name).name : 'Inspect';
@@ -839,7 +847,7 @@ function showTab(name) {
 function leaveInspect() { if (curView === 'info') showTab(lastTab === 'tools' && lastTool ? lastTool : lastTab); }
 function renderTools() {
   $('#tab-tools').innerHTML = PANEL_TOOLS.map(t => `<button type="button" class="tool-card" data-open="${t.id}">
-    <span class="ic">${t.icon}</span><span><b>${esc(t.name)}</b><span class="muted small">${esc(t.desc)}</span></span><span class="muted">›</span></button>`).join('');
+    <span class="ic">${t.icon}</span><span><b>${esc(t.name)}${t.active() ? ' <span class="tc-on">on the map</span>' : ''}</b><span class="muted small">${esc(t.desc)}</span></span><span class="muted">›</span></button>`).join('');
 }
 $('#tab-tools').addEventListener('click', (e) => { const b = e.target.closest('[data-open]'); if (b) showTab(b.dataset.open); });
 $$('.tab').forEach(t => t.addEventListener('click', () => {
@@ -848,6 +856,7 @@ $$('.tab').forEach(t => t.addEventListener('click', () => {
   if (n === 'tools') showTab(PANEL_TOOLS.some(x => x.id === curView) ? 'tools' : lastTool || 'tools');
   else showTab(n);
 }));
+$('#panelClose').addEventListener('click', closeTool);
 $('#panelBack').addEventListener('click', () => {
   if (curView === 'info') { selCell = -1; renderInfo(); draw(); leaveInspect(); }
   else showTab(lastTab);

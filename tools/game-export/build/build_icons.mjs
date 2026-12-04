@@ -122,6 +122,14 @@ for (const [v, name] of [['1', 'farmfield'], ['2', 'farmfield2']]) {
   if (s) { manifest.fields[v] = s; used.add(s.file); }
 }
 
+// Fish schools and the fishing boats shipyards spawn are tile flags, not buildings (plan.tflag, see TF in js/income.js),
+// so they get their own sprites too: small / fish / big / huge, and ship for the boat.
+manifest.fish = {};
+for (const v of ['fish_small', 'fish', 'fish_big', 'fish_huge', 'ship']) {
+  const s = resolve(v);
+  if (s) { manifest.fish[v] = s; used.add(s.file); }
+}
+
 const terrainKeyFor = Object.fromEntries(Object.entries(TILE_TO_TERRAIN).map(([g, t]) => [t, g]));
 for (const t of TERRAIN) {
   const name = PLANNER_TERRAIN_IMAGES[t.id] || terrainImage[terrainKeyFor[t.id]] || terrainKeyFor[t.id];
@@ -137,6 +145,6 @@ for (const f of used) {
 manifest.files = [...used];
 fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1));
 console.log(`icons: ${Object.keys(manifest.buildings).length}/${BUILDINGS.length} buildings, ${Object.keys(manifest.terrain).length}/${TERRAIN.length} terrain, ${used.size} image files`);
-console.log(`road sprites: ${Object.keys(manifest.roads).length} road types, river sprites: ${Object.keys(manifest.river).length}, rail sprites: ${Object.keys(manifest.rails).length}, field sprites: ${Object.keys(manifest.fields).length}`);
+console.log(`road sprites: ${Object.keys(manifest.roads).length} road types, river sprites: ${Object.keys(manifest.river).length}, rail sprites: ${Object.keys(manifest.rails).length}, field sprites: ${Object.keys(manifest.fields).length}, fish sprites: ${Object.keys(manifest.fish).length}`);
 console.log('no image for buildings:', missing.buildings.join(' ') || 'none');
 console.log('no image for terrain:', missing.terrain.join(' ') || 'none');

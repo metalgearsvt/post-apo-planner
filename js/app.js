@@ -5,7 +5,8 @@ import {
   getProfile, profileActive, setProfile, setProfileEnabled, clearProfile,
 } from './catalog.js';
 import { analyze, effRadius, waterRange, needsRoad, ISSUE_KINDS } from './analyze.js';
-import { icons, loadIcons, iconURL, exportPack, importPack, removeImportedPack, connVariant, RIVER, RIVER_TREES, RAILS, FIELDS } from './icons.js';
+import { icons, loadIcons, iconURL, exportPack, importPack, removeImportedPack, connVariant, RIVER, RIVER_TREES, RAILS, FIELDS, FISH } from './icons.js';
+import { TF } from './income.js';
 import { readGrid, gridBounds, gridToPlan, landmarkName } from './gamemap.js';
 import { loadPlans, savePlans, deletePlan } from './store.js';
 import { findSwapAreas, BASE_SWAP_RANGE } from './swap.js';
@@ -18,7 +19,7 @@ import { RECIPES } from './recipes.js';
 const LS = { cur: 'pat.current.v1', settings: 'pat.settings.v1', views: 'pat.views.v1' };
 const MAX_SIDE = 1000; // largest plan width/height
 const DEFAULT_SETTINGS = {
-  level: 0, hideLocked: false, showGrid: true, showLabels: true, showFields: true, checkRoads: true,
+  level: 0, hideLocked: false, showGrid: true, showLabels: true, showFields: true, showFish: true, checkRoads: true,
   upgrades: { bigFarms: false, farmImplements: false, advSaw: false, roadless: false, farmWatering: false },
   palKind: 'building', collapsed: {}, useIcons: true,
   hiddenIssues: {}, // issue categories (ISSUE_KINDS) hidden from the Issues tab and the map
@@ -332,6 +333,7 @@ function drawNow() {
     if (tIcon) drawTile(tIcon, X, Y, s);
     else if (s >= 10 && t) drawTerrainDecor(t, X, Y, s, x, y);
     if (settings.showFields && result?.fieldOwner.has(i)) drawField(i, X, Y, s);
+    if (settings.showFish && (plan.tflag[i] & FISH_BITS)) drawFish(plan.tflag[i], X, Y, s);
     if (pave[i]) {
       ctx.fillStyle = 'rgba(205,205,200,.85)'; ctx.fillRect(X + s * .04, Y + s * .04, s * .92, s * .92);
       if (s >= 10) { ctx.strokeStyle = 'rgba(120,120,115,.6)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X + s / 2, Y + s * .04); ctx.lineTo(X + s / 2, Y + s * .96); ctx.moveTo(X + s * .04, Y + s / 2); ctx.lineTo(X + s * .96, Y + s / 2); ctx.stroke(); }
@@ -347,6 +349,7 @@ function drawNow() {
   if (!far) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     const i = y * w + x;
     if (plan.landmark[i]) drawLandmark(px(x), py(y), s);
+    if (settings.showFish && !bld[i] && (plan.tflag[i] & TF.SHIP)) drawBoat(px(x), py(y), s);
     if (!bld[i]) continue;
     const b = catalog.bMap.get(bld[i]);
     drawBuilding(b, i, x, y, px(x), py(y), s, 1);
@@ -469,6 +472,28 @@ function drawField(i, X, Y, s) {
   ctx.beginPath();
   for (let k = 1; k <= 3; k++) { ctx.moveTo(X + s * 0.15, Y + (s * k) / 4); ctx.lineTo(X + s * 0.85, Y + (s * k) / 4); }
   ctx.stroke();
+}
+// Fish schools (from a game map import): the game's fish sprite for the biggest school on the tile, otherwise a
+// small fish shape, bigger for bigger schools.
+const FISH_BITS = TF.FISH_S | TF.FISH | TF.FISH_B | TF.FISH_H;
+const FISH_KINDS = [[TF.FISH_H, 'fish_huge', 0.75], [TF.FISH_B, 'fish_big', 0.6], [TF.FISH, 'fish', 0.48], [TF.FISH_S, 'fish_small', 0.36]];
+function drawFish(flags, X, Y, s) {
+  const [, key, size] = FISH_KINDS.find(([bit]) => flags & bit);
+  const sprite = s >= 8 && settings.useIcons ? icons.r.get(FISH)?.get(key) : null;
+  if (sprite) { drawTile(sprite, X, Y, s); return; }
+  const cx = X + s / 2, cy = Y + s / 2, l = s * size / 2, hgt = l * 0.45;
+  ctx.fillStyle = 'rgba(25,22,60,.75)'; ctx.beginPath();
+  ctx.ellipse(cx - l * 0.15, cy, l * 0.75, hgt, 0, 0, 7);
+  ctx.moveTo(cx + l * 0.45, cy); ctx.lineTo(cx + l, cy - hgt); ctx.lineTo(cx + l, cy + hgt); ctx.closePath();
+  ctx.fill();
+}
+// A fishing boat a shipyard spawned: the game's boat sprite, otherwise a small hull and cabin.
+function drawBoat(X, Y, s) {
+  const sprite = s >= 8 && settings.useIcons ? icons.r.get(FISH)?.get('ship') : null;
+  if (sprite) { drawTile(sprite, X, Y, s); return; }
+  ctx.fillStyle = '#7a4a2a'; ctx.beginPath();
+  ctx.moveTo(X + s * .15, Y + s * .55); ctx.lineTo(X + s * .85, Y + s * .55); ctx.lineTo(X + s * .72, Y + s * .75); ctx.lineTo(X + s * .28, Y + s * .75); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#e8e2d4'; ctx.fillRect(X + s * .4, Y + s * .35, s * .22, s * .2);
 }
 // Tile sprites are drawn tile-wide and bottom-aligned; taller ones (trees on river banks) stick out above the tile.
 function drawTile(c, X, Y, s) {
@@ -605,7 +630,12 @@ function hoverHud(i) {
   const x = i % plan.w, y = (i / plan.w) | 0;
   const t = catalog.tMap.get(plan.terrain[i]);
   const b = plan.bld[i] ? catalog.bMap.get(plan.bld[i]) : null;
-  hud(`(${x}, ${y})  ${t?.name || plan.terrain[i]}${plan.pave[i] ? ' + pavement' : ''}${plan.landmark[i] ? '\nLandmark: ' + landmarkName(plan.landmark[i]) : ''}${b ? '\n' + b.name : ''}${plan.rail[i] ? ' + Rails' : ''}`);
+  hud(`(${x}, ${y})  ${t?.name || plan.terrain[i]}${plan.pave[i] ? ' + pavement' : ''}${plan.landmark[i] ? '\nLandmark: ' + landmarkName(plan.landmark[i]) : ''}${b ? '\n' + b.name : ''}${plan.rail[i] ? ' + Rails' : ''}${tileExtras(plan.tflag[i])}`);
+}
+function tileExtras(f) {
+  const fish = (FISH_KINDS.find(([bit]) => f & bit) || [])[1];
+  return (fish ? '\n' + { fish_huge: 'Huge fish school', fish_big: 'Big fish school', fish: 'Fish school', fish_small: 'Small fish school' }[fish] : '')
+    + (f & TF.SHIP ? '\nFishing boat' : '');
 }
 function toast(msg, ms = 2200) {
   const el = $('#toast'); el.textContent = msg; el.hidden = false;
@@ -1899,13 +1929,14 @@ async function settingsDialog() {
     <h3>Display & checks</h3>
     <label class="chk" style="font-size:14px;margin-bottom:6px"><input type="checkbox" name="checkRoads" ${settings.checkRoads ? 'checked' : ''}> Warn when buildings aren't road-connected to a settlement</label><br>
     <label class="chk" style="font-size:14px;margin-bottom:6px"><input type="checkbox" name="showFields" ${settings.showFields ? 'checked' : ''}> Show farm fields</label><br>
+    <label class="chk" style="font-size:14px;margin-bottom:6px"><input type="checkbox" name="showFish" ${settings.showFish ? 'checked' : ''}> Show fish and fishing boats</label><br>
     <label class="chk" style="font-size:14px;margin-bottom:6px"><input type="checkbox" name="showGrid" ${settings.showGrid ? 'checked' : ''}> Grid lines</label><br>
     <label class="chk" style="font-size:14px;margin-bottom:6px"><input type="checkbox" name="showLabels" ${settings.showLabels ? 'checked' : ''}> Building labels</label>`,
     [{ label: 'Cancel', value: null, novalidate: true }, { label: 'Save', cls: 'btn-primary', collect: (f) => { const fd = new FormData(f); return { level: +fd.get('level') || 0, on: (n) => fd.get(n) === 'on' }; } }]);
   if (!v) return;
   settings.level = v.level;
   for (const k of ['bigFarms', 'farmImplements', 'advSaw', 'roadless', 'farmWatering']) settings.upgrades[k] = v.on(k);
-  for (const k of ['checkRoads', 'showFields', 'showGrid', 'showLabels']) settings[k] = v.on(k);
+  for (const k of ['checkRoads', 'showFields', 'showFish', 'showGrid', 'showLabels']) settings[k] = v.on(k);
   saveSettings(); renderPalette(); changed(false);
 }
 

@@ -115,6 +115,32 @@ function swapInfo(owned) {
   return { range, infinite: (owned.get(295) || 0) > 0 };
 }
 
+// The last event the account played (the game's hrac.event_last_event_type; the app's Event tab opens on it)
+// and the numbers the Event Ship tool needs (event_fishing.js):
+//   slots  = GetMaxEventShips() without the +3 of the last 4 days: 12 + 1 per 5,000 restored water and
+//            river tiles + Event Ship slot upgrades (94, 96, 404)
+//   income = (ship catch + flat + Self-Replicating Fish 397) x (1 + Eventium Bonus 95 %) x (1 + 97 %)
+//            (GetXmasFishingIncome; Replicators add on top, not counted here)
+function eventInfo(h, owned) {
+  const upgrades = J('data/game/upgrades.json').data;
+  const val = (id) => (owned.get(id) || 0) * (upgrades.find((u) => u.id === id)?.value || 0);
+  const st = h.stats || {}, b = h.buildings || {}, s = h.storage || {};
+  return {
+    last: h.event_last_event_type || 0,
+    lastName: h.event_lb_value_is_from_event || null,
+    lastTime: h.event_last_event_time || null,
+    ships: {
+      slots: 12 + Math.floor(((st.water_tiles || 0) + (st.river_tiles || 0)) / 5000) + val(94) + val(96) + val(404),
+      waterTiles: (st.water_tiles || 0) + (st.river_tiles || 0),
+      owned: { event_ship: (b.event_ship || 0) + (s.event_ship || 0), ship_pink: (b.ship_pink || 0) + (s.ship_pink || 0) },
+      flat: (h.event_extra_flat_income || 0) + val(397),
+      mult: (1 + 0.01 * val(95)) * (1 + 0.01 * val(97)),
+      catch: h.event_fish_income || 0,          // what the game showed, for comparison
+      total: h.event_item_income_complete || 0,
+    },
+  };
+}
+
 // 3. Planner upgrade toggles. Effects already in the numbers above are "baked" and the toggles are ignored,
 //    so they can't be counted twice. The others come from what you own.
 const player = J(path.join(acc, 'player.json'));
@@ -136,6 +162,7 @@ const profile = {
   swap: swapInfo(owned),
   pollution: accountPollution(player.player, owned),
   power: accountPower(player.player, owned),
+  event: eventInfo(player.player, owned),
   rates: buildRates(gameDir, owned, { ...player.player, level: player.level }, {
     forestIncomeBonus: eff.FOREST_INCOME_BONUS || 0,
     radius: Object.fromEntries(eff.BUILDINGS.filter((b) => b.draw_radius_rect).map((b) => [b.grid_key, b.draw_radius_rect])),

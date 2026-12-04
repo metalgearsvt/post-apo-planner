@@ -12,6 +12,7 @@ import { loadPlans, savePlans, deletePlan } from './store.js';
 import { findSwapAreas, BASE_SWAP_RANGE } from './swap.js';
 import { rectFrom, tilesInRect, packPattern, evaluate } from './blueprint.js';
 import { RECIPES } from './recipes.js';
+import { EVENTS, EVENT_SHIP, SHIP_RADIUS, LIGHTHOUSE_BONUS, BASE_SHIP_SLOTS, shipScores, planShips } from './eventships.js';
 
 // =====================================================================
 // Persistence
@@ -26,6 +27,8 @@ const DEFAULT_SETTINGS = {
   swapRangeSet: null, // a swapper range typed in by hand; null = your account's range, or the base 20
   swapSkipBld: true, swapType: 'wateroil',
   bpRecipe: 'copper_saf', bpOpts: {}, bpSkipBld: true, // Layout tab (blueprints)
+  eventPick: null, // Event tab: the event picked by hand; null = the last one your account values say you played
+  evSlots: null, evMove: false, evHeat: false, // Event Ships: slots typed in by hand (null = your account's), move existing ships, heat map
 };
 const readJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let settings = { ...DEFAULT_SETTINGS, ...readJSON(LS.settings, {}) };
@@ -183,6 +186,7 @@ function changed(save = true) {
   if (save) persistPlan();
   updateChrome();
   renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar(); bpRefresh();
+  evPlanChanged(); if (!$('#tab-event').hidden) renderEvent();
   draw();
 }
 
@@ -369,6 +373,7 @@ function drawNow() {
   drawHighlights(far, x0, y0, x1, y1);
   drawSwap(far, x0, y0, x1, y1);
   drawBlueprint(far, x0, y0, x1, y1);
+  drawEvent(far, x0, y0, x1, y1);
   // radius overlays: selected building, and ghost under cursor
   const ghost = ghostInfo();
   if (selCell >= 0 && bld[selCell]) drawRadius(selCell, catalog.bMap.get(bld[selCell]), 'rgba(240,166,48,');
@@ -630,12 +635,18 @@ function hoverHud(i) {
   const x = i % plan.w, y = (i / plan.w) | 0;
   const t = catalog.tMap.get(plan.terrain[i]);
   const b = plan.bld[i] ? catalog.bMap.get(plan.bld[i]) : null;
-  hud(`(${x}, ${y})  ${t?.name || plan.terrain[i]}${plan.pave[i] ? ' + pavement' : ''}${plan.landmark[i] ? '\nLandmark: ' + landmarkName(plan.landmark[i]) : ''}${b ? '\n' + b.name : ''}${plan.rail[i] ? ' + Rails' : ''}${tileExtras(plan.tflag[i])}`);
+  hud(`(${x}, ${y})  ${t?.name || plan.terrain[i]}${plan.pave[i] ? ' + pavement' : ''}${plan.landmark[i] ? '\nLandmark: ' + landmarkName(plan.landmark[i]) : ''}${b ? '\n' + b.name : ''}${plan.rail[i] ? ' + Rails' : ''}${tileExtras(plan.tflag[i])}${evHoverText(i)}`);
+}
+// On the Event tab: what an Event Ship on this tile would catch.
+function evHoverText(i) {
+  if ($('#tab-event').hidden || !evShipKey()) return '';
+  const sc = evScores();
+  return `\nEvent Ship here: ${fmt(sc.score[i])}${sc.can[i] ? '' : " (can't go here)"}`;
 }
 function tileExtras(f) {
   const fish = (FISH_KINDS.find(([bit]) => f & bit) || [])[1];
   return (fish ? '\n' + { fish_huge: 'Huge fish school', fish_big: 'Big fish school', fish: 'Fish school', fish_small: 'Small fish school' }[fish] : '')
-    + (f & TF.SHIP ? '\nFishing boat' : '');
+    + (f & TF.SHIP ? '\nFishing boat' : '') + (f & TF.ROCKS ? '\nWater rocks' : '') + (f & TF.DIRTY ? '\nPolluted' : '');
 }
 function toast(msg, ms = 2200) {
   const el = $('#toast'); el.textContent = msg; el.hidden = false;
@@ -776,6 +787,7 @@ window.addEventListener('keydown', (e) => {
   if (k === ' ') { spaceDown = true; e.preventDefault(); return; }
   if (bp.phase !== 'idle' && k === 'escape') { bpClear(); return; }
   if (k === 'escape' && curTool()) { closeTool(); return; }
+  if (k === 'escape' && curView === 'event' && evOn()) { evClear(); return; }
   if (bp.variants.length > 1 && (bp.phase === 'place' || bp.phase === 'placed') && k === 'r') { bpTurn(); return; }
   const map = { h: 'pan', b: 'build', t: 'terrain', p: 'pave', e: 'erase', i: 'inspect' };
   if (map[k]) setTool(map[k]);
@@ -838,9 +850,9 @@ function updateChrome() {
 const panel = $('#panel');
 function openPanel() { panel.classList.remove('closed'); }
 function closePanel() { panel.classList.add('closed'); }
-// Four fixed tabs. Find / Swap / Layout live under Tools (a launcher list, then the tool with a back
+// Five fixed tabs. Find / Swap / Layout live under Tools (a launcher list, then the tool with a back
 // button), and Inspect is not a tab at all: it opens over whatever tab you were on when you inspect a tile.
-const TABS = { palette: 'Palette', stats: 'Totals', issues: 'Issues', tools: 'Tools' };
+const TABS = { palette: 'Palette', stats: 'Totals', issues: 'Issues', tools: 'Tools', event: 'Event' };
 // active(): the tool is showing something on the map. clear(): take it all away again.
 const PANEL_TOOLS = [
   { id: 'find', icon: '🔎', name: 'Find', desc: 'Locate buildings or tiles on this map',
@@ -860,7 +872,7 @@ function showTab(name) {
   if (isTool) lastTool = name; else if (name === 'tools') lastTool = null;
   curView = name;
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
-  for (const n of ['palette', 'stats', 'issues', 'tools', 'find', 'swap', 'layout', 'info']) $('#tab-' + n).hidden = n !== name;
+  for (const n of ['palette', 'stats', 'issues', 'tools', 'event', 'find', 'swap', 'layout', 'info']) $('#tab-' + n).hidden = n !== name;
   const head = $('#panelHead');
   head.hidden = !isTool && name !== 'info';
   $('#panelClose').hidden = !isTool;
@@ -873,6 +885,8 @@ function showTab(name) {
   if (name === 'issues') renderIssues();
   if (name === 'find') renderFind();
   if (name === 'swap') renderSwapForm();
+  if (name === 'event') renderEvent();
+  draw(); // the Event tab's heat map shows only while the tab is open
 }
 function leaveInspect() { if (curView === 'info') showTab(lastTab === 'tools' && lastTool ? lastTool : lastTab); }
 function renderTools() {
@@ -1717,6 +1731,215 @@ function drawBlueprint(far, x0, y0, x1, y1) {
 }
 
 // =====================================================================
+// Event tab: tools for one event, picked in a dropdown that opens on the last event your account values
+// say you played. Event Ships (js/eventships.js): where ships catch the most, and which ones to move.
+// =====================================================================
+// Exact numbers here (catch is small enough to read whole, and you compare it with the game's).
+const evN = (v) => Math.round(v).toLocaleString('en-US'), evSign = (v) => (v > 0 ? '+' : '') + evN(v);
+const EV_NEW = '#4fd8ff', EV_TO = '#7cff4f', EV_FROM = '#ff5a4f', EV_SEL = '#fff23a';
+const ev = { res: null, sc: null, key: null, sel: null, heat: null }; // sel: { kind: 'new'|'step', k }
+const lastEvent = () => (profileActive() && getProfile()?.event?.last) || 0;
+const evType = () => settings.eventPick ?? lastEvent();
+const evShipKey = () => EVENT_SHIP[evType()] || null;
+const evAccount = () => (profileActive() && getProfile()?.event?.ships) || null;
+const evExisting = (key) => { const out = []; plan.bld.forEach((b, i) => { if (b === key) out.push(i); }); return out; };
+const evSlotsNow = (existing) => settings.evSlots ?? evAccount()?.slots ?? Math.max(BASE_SHIP_SLOTS, existing);
+const evOn = () => !!ev.res;
+function evScores() {
+  const key = evShipKey(); if (!key) return null;
+  if (!ev.sc || ev.key !== key) {
+    ev.sc = shipScores(plan, { radius: SHIP_RADIUS, key, isRoad: (id) => !!catalog.bMap.get(id)?.isRoad });
+    ev.key = key; ev.heat = null;
+  }
+  return ev.sc;
+}
+// The plan changed: catch values are worked out again when next needed (results stay until cleared).
+function evPlanChanged() { ev.sc = null; ev.heat = null; }
+// With your account's bonuses (flat + Self-Replicating Fish, then the Eventium Bonus upgrades), as the game shows it.
+// Only for the event the account values were read in: event upgrades start over with each event.
+const evWithBonus = (c) => { const a = evAccount(); return a && evType() === lastEvent() ? Math.round((c + a.flat) * a.mult) : null; };
+function renderEvent() {
+  const el = $('#tab-event'); if (!el || !plan) return;
+  const last = lastEvent(), cur = evType(), p = getProfile();
+  const opts = Object.entries(EVENTS).map(([id, name]) => `<option value="${id}" ${+id === cur ? 'selected' : ''}>${esc(name)}${+id === last ? ' (last played)' : ''}${EVENT_SHIP[id] ? '' : ' (no tools yet)'}</option>`).join('');
+  const when = p?.event?.lastTime ? new Date(p.event.lastTime).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '';
+  let html = `<div class="swap-form"><label class="f">Event<select id="evPick">${cur ? '' : '<option value="0" selected>Pick an event…</option>'}${opts}</select></label>
+    <p class="note">${last ? `Your account values say the last event was <b>${esc(EVENTS[last] || 'event ' + last)}</b>${when ? ` (played ${esc(when)})` : ''}.${cur !== last ? ' <a href="#" data-ev="last">Go back to it</a>' : ''}`
+      : 'Load your account values (Menu › My account values) and this opens on the last event you played.'}</p></div>`;
+  if (!cur) { el.innerHTML = html; return; }
+  if (!EVENT_SHIP[cur]) { el.innerHTML = html + `<p class="muted small">No tools for ${esc(EVENTS[cur])} yet.</p>`; return; }
+  el.innerHTML = html + evShipFormHTML() + '<div id="evOut"></div>';
+  renderEventResult();
+}
+function evShipFormHTML() {
+  const key = evShipKey(), existing = evExisting(key), sc = evScores(), acc = evAccount();
+  const catchNow = existing.reduce((s, i) => s + sc.score[i], 0), slots = evSlotsNow(existing.length);
+  const accNote = acc ? (slots === acc.slots
+    ? `${acc.slots} slots from your account: ${BASE_SHIP_SLOTS} + ${Math.floor(acc.waterTiles / 5000)} for ${evN(acc.waterTiles)} restored water and river tiles + ${acc.slots - BASE_SHIP_SLOTS - Math.floor(acc.waterTiles / 5000)} from upgrades. The game adds 3 more in the event's last 4 days.`
+    : `Your account has ${acc.slots} slots. <a href="#" data-ev="acct-slots">Use it</a>`) : `Load your account values to fill in your slots (${BASE_SHIP_SLOTS} + 1 per 5,000 restored water tiles + upgrades).`;
+  return `<div class="swap-form">
+    <p class="small">${evN(existing.length)} ${esc(catalog.bMap.get(key)?.name || 'Event Ship')}${existing.length === 1 ? '' : 's'} on this map catch <b>${evN(catchNow)}</b> a tick${evWithBonus(catchNow) != null ? ` (${evN(evWithBonus(catchNow))} with your bonuses)` : ''}.</p>
+    <label class="f">Ship slots<input id="evSlots" type="number" min="1" max="999" inputmode="numeric" value="${slots}"></label>
+    <p class="note">${accNote}</p>
+    <label class="chk"><input id="evMove" type="checkbox" ${settings.evMove ? 'checked' : ''}> Also move ships I already have</label><br>
+    <label class="chk"><input id="evHeat" type="checkbox" ${settings.evHeat ? 'checked' : ''}> Show what a ship catches on every tile</label>
+    <button id="evFind" type="button" class="btn-primary" style="width:100%;margin-top:8px">Find the best spots</button>
+  </div>`;
+}
+function renderEventResult() {
+  const out = $('#evOut'); if (!out) return;
+  const r = ev.res;
+  if (!r) {
+    out.innerHTML = `<p class="note">Each ship catches from the ${2 * SHIP_RADIUS + 1}×${2 * SHIP_RADIUS + 1} square around it: open water 1, small fish school 2, fish school 3,
+      big 5, huge 7, and deep water 1 more. Oil, water rocks, polluted tiles and roads catch nothing. A Lighthouse within ${SHIP_RADIUS - 1} tiles adds ${LIGHTHOUSE_BONUS}%.
+      Ships can't share tiles, so they need ${2 * SHIP_RADIUS + 1} tiles between them.</p>`;
+    return;
+  }
+  const sc = ev.sc, S = r.ships, newOnes = S.map((s, k) => ({ ...s, k })).filter((s) => s.orig < 0);
+  const gain = r.after - r.before, bonus = evWithBonus(r.after), bonus0 = evWithBonus(r.before);
+  const selNew = (k) => ev.sel?.kind === 'new' && ev.sel.k === k, selStep = (k) => ev.sel?.kind === 'step' && ev.sel.k === k;
+  let html = `<div class="swap-area on" style="grid-template-columns:1fr"><span><b>${evN(r.before)} → ${evN(r.after)} a tick (${evSign(gain)})</b>
+    ${bonus != null ? `<div class="small muted">With your bonuses: ${evN(bonus0)} → ${evN(bonus)}</div>` : ''}
+    <div class="small muted">${evN(newOnes.length)} new ship${newOnes.length === 1 ? '' : 's'}${r.steps.length ? ` · ${evN(r.steps.reduce((n, s) => n + s.moves.length, 0))} move${r.steps.length === 1 && r.steps[0].moves.length === 1 ? '' : 's'}` : ''}</div></span></div>`;
+  if (r.fresh != null && r.fresh > r.after) html += `<p class="note">Starting over with every ship would reach ${evN(r.fresh)}.</p>`;
+  if (r.steps.length) {
+    // Running total starts with the new ships already out (they go wherever there's room, whatever you move).
+    let run = r.after - r.steps.reduce((t, st) => t + st.gain, 0);
+    html += `<h3>Moves, best first</h3><p class="note">Pick a ship up into storage and put it down at the new spot. Each move counts on the ones above it, so stop anywhere down the list.
+      The running total includes the new ships; it starts at ${evN(run)} with no moves.</p><div class="swap-steps">`
+      + r.steps.map((st, k) => { run += st.gain; return `<div class="swap-step ${selStep(k) ? 'cur' : ''}" data-evstep="${k}"><span>${k + 1}.</span><span>${st.moves.map((m) => `<span style="color:${EV_FROM};font-weight:700">${xy(m.from)}</span> → <span style="color:${EV_TO};font-weight:700">${xy(m.to)}</span>`).join('<br>')}</span><span class="muted">${evSign(st.gain)} · ${evN(run)}</span></div>`; }).join('')
+      + '</div>';
+  }
+  if (newOnes.length) {
+    html += `<h3>New ships</h3><div class="swap-steps">` + newOnes.sort((a, b) => sc.score[b.cell] - sc.score[a.cell]).map((s, n) =>
+      `<div class="swap-step ${selNew(s.k) ? 'cur' : ''}" data-evnew="${s.k}"><span>N${n + 1}</span><span style="color:${EV_NEW};font-weight:700">${xy(s.cell)}</span><span class="muted">${evN(sc.score[s.cell])}</span></div>`).join('') + '</div>';
+  }
+  html += `<div class="row" style="margin:8px 0"><button type="button" data-ev="apply" title="Put the ships where the result says (undo with Ctrl+Z)">Apply to plan</button><button type="button" data-ev="clear">Clear</button></div>`;
+  out.innerHTML = html;
+}
+function runEvent() {
+  const key = evShipKey(); if (!key) return;
+  const existing = evExisting(key);
+  const slots = clamp(+$('#evSlots').value || evSlotsNow(existing.length), 1, 999);
+  settings.evSlots = slots === (evAccount()?.slots ?? Math.max(BASE_SHIP_SLOTS, existing.length)) ? null : slots;
+  settings.evMove = $('#evMove').checked; saveSettings();
+  ev.res = planShips(plan, evScores(), { radius: SHIP_RADIUS, slots, existing, move: settings.evMove });
+  ev.sel = null;
+  renderEvent();
+  const cells = ev.res.ships.map((s) => s.cell).concat(existing);
+  if (!cells.length) { draw(); return; }
+  const X = cells.map((i) => i % plan.w), Y = cells.map((i) => (i / plan.w) | 0), R = SHIP_RADIUS;
+  fitCells(Math.min(...X) - R, Math.min(...Y) - R, Math.max(...X) + R, Math.max(...Y) + R);
+}
+function evSelect(sel) {
+  ev.sel = sel; renderEventResult();
+  const r = ev.res, R = SHIP_RADIUS + 2;
+  const cells = sel.kind === 'new' ? [r.ships[sel.k].cell] : r.steps[sel.k].moves.flatMap((m) => [m.from, m.to]);
+  const X = cells.map((i) => i % plan.w), Y = cells.map((i) => (i / plan.w) | 0);
+  fitCells(Math.min(...X) - R, Math.min(...Y) - R, Math.max(...X) + R, Math.max(...Y) + R);
+  $('#evOut .swap-step.cur')?.scrollIntoView({ block: 'nearest' });
+}
+function evApply() {
+  const r = ev.res, key = ev.key; if (!r) return;
+  const moved = r.ships.filter((s) => s.orig >= 0 && s.orig !== s.cell), added = r.ships.filter((s) => s.orig < 0);
+  if (!confirm(`Put ${added.length} new ship${added.length === 1 ? '' : 's'} on the map${moved.length ? ` and move ${moved.length}` : ''}? You can undo it with Ctrl+Z.`)) return;
+  beginStroke();
+  for (const s of moved) setCell(s.orig, 'bld', null);
+  for (const s of r.ships) setCell(s.cell, 'bld', key);
+  endStroke();
+  toast(`Ships placed: ${evN(r.after)} a tick`);
+  evClear();
+}
+function evClear() { ev.res = null; ev.sel = null; if (!$('#tab-event').hidden) renderEvent(); draw(); }
+$('#tab-event').addEventListener('change', (e) => {
+  if (e.target.id === 'evPick') { const v = +e.target.value; settings.eventPick = v === lastEvent() ? null : v; saveSettings(); ev.res = null; ev.sel = null; renderEvent(); draw(); }
+  if (e.target.id === 'evHeat') { settings.evHeat = e.target.checked; saveSettings(); draw(); }
+  if (e.target.id === 'evMove') { settings.evMove = e.target.checked; saveSettings(); }
+});
+$('#tab-event').addEventListener('click', (e) => {
+  const st = e.target.closest('[data-evstep]'); if (st) { evSelect({ kind: 'step', k: +st.dataset.evstep }); return; }
+  const nw = e.target.closest('[data-evnew]'); if (nw) { evSelect({ kind: 'new', k: +nw.dataset.evnew }); return; }
+  if (e.target.id === 'evFind') { runEvent(); return; }
+  const act = e.target.closest('[data-ev]')?.dataset.ev; if (!act) return;
+  e.preventDefault();
+  if (act === 'last') { settings.eventPick = null; saveSettings(); ev.res = null; renderEvent(); draw(); }
+  if (act === 'acct-slots') { settings.evSlots = null; saveSettings(); renderEvent(); }
+  if (act === 'apply') evApply();
+  if (act === 'clear') evClear();
+});
+// Heat map: one pixel per tile, coloured by what a ship there would catch (dark = little, bright = most).
+function evHeatCanvas() {
+  if (ev.heat) return ev.heat;
+  const sc = evScores(); if (!sc) return null;
+  const { w, h } = plan, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'), img = g.createImageData(w, h);
+  // Colours stretch from the 10th percentile to the best tile, so open sea doesn't wash out the differences.
+  const vals = []; for (let i = 0; i < w * h; i++) if (sc.can[i] && sc.score[i]) vals.push(sc.score[i]);
+  vals.sort((a, b) => a - b);
+  const lo = vals[Math.floor(vals.length * 0.1)] || 0, span = Math.max(1, (vals[vals.length - 1] || 1) - lo);
+  for (let i = 0; i < w * h; i++) {
+    if (!sc.can[i] || !sc.score[i]) continue;
+    const t = Math.max(0, (sc.score[i] - lo) / span), o = i * 4;
+    // dark blue -> magenta -> orange -> yellow
+    img.data[o] = Math.round(40 + 215 * Math.min(1, t * 1.6)); img.data[o + 1] = Math.round(255 * Math.max(0, t * 1.5 - 0.5)); img.data[o + 2] = Math.round(140 * (1 - t) + 30);
+    img.data[o + 3] = Math.round(120 + 110 * t);
+  }
+  g.putImageData(img, 0, 0);
+  return (ev.heat = c);
+}
+function drawEvent(far, x0, y0, x1, y1) {
+  const showHeat = settings.evHeat && !$('#tab-event').hidden && evShipKey();
+  if (!showHeat && !evOn()) return;
+  const s = view.scale, w = plan.w;
+  const px = (x) => view.ox + x * s, py = (y) => view.oy + y * s;
+  ctx.save();
+  if (showHeat) {
+    const c = evHeatCanvas();
+    if (c) { ctx.imageSmoothingEnabled = false; ctx.drawImage(c, view.ox, view.oy, w * s, plan.h * s); ctx.imageSmoothingEnabled = true; }
+  }
+  if (!evOn()) { ctx.restore(); return; }
+  const r = ev.res, R = SHIP_RADIUS;
+  const sq = (i, col, dash, lw) => {
+    const x = i % w, y = (i / w) | 0;
+    if (x + R < x0 || x - R > x1 || y + R < y0 || y - R > y1) return;
+    ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.lineWidth = lw;
+    ctx.strokeRect(px(x - R) + 1, py(y - R) + 1, (2 * R + 1) * s - 2, (2 * R + 1) * s - 2);
+  };
+  const mark = (i, col, round, label, hot) => {
+    const x = i % w, y = (i / w) | 0; if (x < x0 || x > x1 || y < y0 || y > y1) return;
+    const X = px(x) + s / 2, Y = py(y) + s / 2, rr = Math.max(far ? 3 : 4, s * 0.45);
+    ctx.fillStyle = col; ctx.beginPath();
+    if (round) ctx.arc(X, Y, rr, 0, 7); else roundRect(X - rr, Y - rr, 2 * rr, 2 * rr, Math.max(1, rr * 0.25));
+    ctx.fill(); ctx.strokeStyle = hot ? EV_SEL : 'rgba(0,0,0,.7)'; ctx.lineWidth = hot ? Math.max(2.5, s / 8) : 1; ctx.stroke();
+    if (label && s >= 14) {
+      ctx.fillStyle = '#111'; ctx.font = `700 ${Math.round(Math.min(s * 0.42, (s * 0.95) / (label.length * 0.62)))}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, X, Y + 0.5);
+    }
+  };
+  // Ranges: ships that stay (white), new ships (cyan), moved ships' new spots (green).
+  const lw = Math.max(1.5, s / 10);
+  for (const sh of r.ships) sq(sh.cell, sh.orig < 0 ? EV_NEW : sh.orig !== sh.cell ? EV_TO : 'rgba(255,255,255,.75)', sh.orig === sh.cell ? [6, 4] : [], lw);
+  // Moves: a line from the old spot (red) to the new (green), numbered as in the list.
+  const stepOf = new Map(); r.steps.forEach((st, k) => st.moves.forEach((m) => stepOf.set(m.ship, k)));
+  ctx.setLineDash([Math.max(3, s * 0.3), Math.max(3, s * 0.2)]); ctx.lineWidth = Math.max(1, s / 12);
+  r.ships.forEach((sh) => {
+    if (sh.orig < 0 || sh.orig === sh.cell) return;
+    const hot = ev.sel?.kind === 'step' && stepOf.get(r.ships.indexOf(sh)) === ev.sel.k;
+    ctx.strokeStyle = hot ? EV_SEL : 'rgba(255,255,255,.7)'; ctx.lineWidth = hot ? Math.max(2.5, s / 7) : Math.max(1, s / 12);
+    ctx.beginPath(); ctx.moveTo(px(sh.orig % w) + s / 2, py((sh.orig / w) | 0) + s / 2); ctx.lineTo(px(sh.cell % w) + s / 2, py((sh.cell / w) | 0) + s / 2); ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  const newRank = new Map(r.ships.map((sh, k) => ({ sh, k })).filter((o) => o.sh.orig < 0).sort((a, b) => ev.sc.score[b.sh.cell] - ev.sc.score[a.sh.cell]).map((o, n) => [o.k, n]));
+  r.ships.forEach((sh, k) => {
+    if (sh.orig < 0) { mark(sh.cell, EV_NEW, false, 'N' + (newRank.get(k) + 1), ev.sel?.kind === 'new' && ev.sel.k === k); return; }
+    if (sh.orig === sh.cell) return;
+    const n = stepOf.get(k), hot = ev.sel?.kind === 'step' && ev.sel.k === n, label = n != null ? String(n + 1) : '';
+    mark(sh.orig, EV_FROM, true, label, hot); mark(sh.cell, EV_TO, false, label, hot);
+  });
+  ctx.restore();
+}
+
+// =====================================================================
 // Inspect tab
 // =====================================================================
 // Where a building's numbers come from: mined game data, with wiki values only as a fallback.
@@ -1855,7 +2078,7 @@ async function newPlanDialog() {
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v | 0 || a));
 
 function switchedPlan(doFit = false) {
-  undoStack = []; redoStack = []; selCell = -1; swapClear(); bpClear();
+  undoStack = []; redoStack = []; selCell = -1; swapClear(); bpClear(); ev.res = null; ev.sel = null; evPlanChanged();
   if (plan.view && !doFit) Object.assign(view, plan.view);
   hlCache = null; reanalyze(); persistPlan(true); updateChrome(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar();
   if (doFit || !plan.view) fit(); else draw();
@@ -1975,7 +2198,7 @@ function textToKv(s) {
   }
   return o;
 }
-function afterCatalogChange() { invalidateOverview(); reanalyze(); renderPalette(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar(); updateChrome(); if (!$('#tab-swap').hidden) renderSwapForm(); draw(); }
+function afterCatalogChange() { invalidateOverview(); reanalyze(); evPlanChanged(); renderPalette(); renderStats(); renderInfo(); renderIssues(); renderFind(); renderHlBar(); updateChrome(); if (!$('#tab-swap').hidden) renderSwapForm(); if (!$('#tab-event').hidden) renderEvent(); draw(); }
 
 async function editBuildingDialog(b, backToCatalog = false) {
   const isNew = !b;
@@ -2105,6 +2328,7 @@ async function profileDialog() {
     const f = inp.files[0]; inp.value = ''; if (!f) return;
     try {
       const p = JSON.parse(await f.text()); setProfile(p);
+      settings.eventPick = null; saveSettings(); // the Event tab follows the newly loaded last event
       if (p.level && !settings.level) { settings.level = p.level; saveSettings(); }
       afterCatalogChange();
       toast(`Account values loaded for ${Object.keys(p.buildings).length} buildings`);

@@ -90,7 +90,7 @@ function terrainOf(f, x, y) {
  * @returns {{ terrain: string[], bld: (string|null)[], pave: number[], rail: number[], forest: number[], town: number[], w, h, report }}
  *   forest = forest level on the tile (the game's `forest` flag, 1-6; it lowers pollution by that much),
  *   town   = town level on settlement tiles (the game's `mesto`; towns past level 20 pollute),
- *   tflag  = deep water / Eco City / fish / fishing boat bits (see TF in js/income.js),
+ *   tflag  = deep water / Eco City / fish / fishing boat / water rocks / pollution bits (see TF in js/income.js),
  *   landmark = landmark id on the tile (see LANDMARKS), 0 if none.
  */
 export function gridToPlan(grid, region, buildings) {
@@ -117,10 +117,11 @@ export function gridToPlan(grid, region, buildings) {
     // Uranium clouds stop a forest from cleaning (hrac_income_stats.js).
     if (f.forest && !f.uranium_cloud) forest[i] = +f.forest || 1;
     if (f.mesto) town[i] = +f.mesto || 0;
-    // Bits as in js/income.js TF: deep water, Eco City / 2.0, fish, and fishing boats (they're spawned
-    // by shipyards, so they aren't buildings in the plan, but they bring in food).
+    // Bits as in js/income.js TF: deep water, Eco City / 2.0, fish, fishing boats (they're spawned
+    // by shipyards, so they aren't buildings in the plan, but they bring in food), water rocks and pollution.
     tflag[i] = (f.deep_water || f.deep_water2 ? 1 : 0) | (f.eco_city ? 2 : 0) | (f.eco_city_2 ? 4 : 0)
-      | (f.fish_small ? 8 : 0) | (f.fish ? 16 : 0) | (f.fish_big ? 32 : 0) | (f.fish_huge ? 64 : 0) | (f.ship || f.building_type === 'ship' ? 128 : 0);
+      | (f.fish_small ? 8 : 0) | (f.fish ? 16 : 0) | (f.fish_big ? 32 : 0) | (f.fish_huge ? 64 : 0) | (f.ship || f.building_type === 'ship' ? 128 : 0)
+      | (f.water_rocks ? 256 : 0) | (f.znecistenie ? 512 : 0);
     if (t === 'mainsettlement' || t === 'settlement' || t === 'megacity') continue; // town tiles carry their own road
     // A landmark holds no building; the harbor's road flag is its own (see HARBOR_LANDMARK).
     if (f.artifact) { landmark[i] = +f.artifact || 1; report.landmarks++; continue; }

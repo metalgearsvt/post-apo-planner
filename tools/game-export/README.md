@@ -82,6 +82,7 @@ This reads your map, your player data and your upgraded building values. It buil
 - **Menu > Import game map…**: pick `tools/game-export/output/account/grid.json`
 
 Load both together each time. A map imported before a profile refresh undercounts.
+The profile also says which event you played last, so the planner's Event tab opens on it.
 
 You can close the emulator afterwards. Next time, it's just `start`, wait for the map, then `account`.
 

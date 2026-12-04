@@ -3245,6 +3245,7 @@
    "power": 0,
    "pollution": 0,
    "income": {},
+   "radius": 5,
    "tiles": {
     "categories": [
      "Water"
@@ -3304,6 +3305,7 @@
    "power": 0,
    "pollution": 0,
    "income": {},
+   "radius": 5,
    "tiles": {
     "categories": [
      "Water"

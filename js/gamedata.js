@@ -13,19 +13,19 @@ export const GAME_EXTRA_TERRAIN = [
  },
  {
   "id": "goldenisland",
-  "name": "Golden Island",
+  "name": "Gold Vein (island)",
   "color": "#d9a81f",
   "group": "resource"
  },
  {
   "id": "titaniumspot",
-  "name": "Titanium Spot",
+  "name": "Titanium",
   "color": "#8fa3b8",
   "group": "resource"
  },
  {
   "id": "smogvent",
-  "name": "Smog Vent",
+  "name": "Dense Smog Tile",
   "color": "#5a5550",
   "group": "special"
  },
@@ -84,8 +84,8 @@ export const GAME_BUILDINGS = [
   {"id":"premium_gold_mine","wikiId":"premium_gold_mine","key":"golden_mine_premium_2","name":"Premium Gold mine","cat":"Gold","lvl":59,"cost":{"gems":80},"power":-10,"poll":10,"income":{"gold":400},"tiles":["goldenfield","goldenisland"],"pave":{"mult":0.1,"on":"income"},"premium":true,"road":false,"mineLink":true,"mineOrigin":true,"unlock":"level"},
   {"id":"blue_purifier","key":"blue_purifier","name":"Blue Purifier","cat":"Events","lvl":60,"power":20,"poll":-30,"tiles":["grass","barren","desert","rubble","sand"],"premium":false,"road":true,"unlock":"event","newDesc":"Event building."},
   {"id":"cementaren","key":"cementaren","name":"Concrete Factory","cat":"Events","lvl":60,"power":-10,"poll":15,"tiles":["grass","barren","desert","rubble","groundoil","copperfield","sand"],"radius":2,"pave":{"mult":0.1,"on":"income"},"premium":false,"road":true,"unlock":"event","newDesc":"Event building."},
-  {"id":"ship_pink","key":"ship_pink","name":"Event Ship","cat":"Events","lvl":60,"power":0,"poll":0,"tiles":["water","deepwater"],"premium":false,"road":false,"unlock":"event","newDesc":"Event building."},
-  {"id":"event_ship","key":"event_ship","name":"Event Ship","cat":"Events","lvl":60,"power":0,"poll":0,"tiles":["water","deepwater"],"premium":false,"road":false,"unlock":"event","newDesc":"Event building."},
+  {"id":"ship_pink","key":"ship_pink","name":"Event Ship","cat":"Events","lvl":60,"power":0,"poll":0,"tiles":["water","deepwater"],"radius":5,"premium":false,"road":false,"unlock":"event","newDesc":"Event building."},
+  {"id":"event_ship","key":"event_ship","name":"Event Ship","cat":"Events","lvl":60,"power":0,"poll":0,"tiles":["water","deepwater"],"radius":5,"premium":false,"road":false,"unlock":"event","newDesc":"Event building."},
   {"id":"giger_farm_1","key":"giger_farm_1","name":"Giger Ranch","cat":"Events","lvl":60,"power":-15,"poll":3,"tiles":["grass","barren","desert","rubble","groundoil","copperfield","sand"],"premium":false,"road":true,"unlock":"event","newDesc":"Event building."},
   {"id":"farm_pumpkin","key":"farm_pumpkin","name":"Pumpkin Farm","cat":"Events","lvl":60,"tiles":["grass","barren","desert","rubble","groundoil","copperfield","sand"],"premium":false,"road":true,"unlock":"event","newDesc":"Event building."},
   {"id":"farm_rabbits","key":"farm_rabbits","name":"Rabbit Farm","cat":"Events","lvl":60,"cost":{"gold":1500},"tiles":["grass","barren","desert","rubble","groundoil","copperfield","sand"],"premium":false,"road":true,"waterWithin":3,"unlock":"event","newRules":["nearWater2"],"newDesc":"Event building."},

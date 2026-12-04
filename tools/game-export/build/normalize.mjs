@@ -86,6 +86,7 @@ const RADIUS = {
   farm: 'GetFarmRange()', farm_big: 'GetBigFarmRange()', watch_tower: 'GetScoutTowerRadius()',
   sensor_tower: 'GetSensorTowerRadius()', tanker: 'GetTankerRadius()', lighthouse: 'GetLighthouseRadius()',
   filter_array_1: 'GetFilterArrayRadius()', cementaren: 'GetCementarenRange()',
+  event_ship: 'GetEventShipRadius()', ship_pink: 'GetEventShipRadius()',
 };
 const resolve = (m) => m && Object.fromEntries(Object.entries(m).map(([k, g]) => [k, getters[g]]).filter(([, v]) => v != null));
 

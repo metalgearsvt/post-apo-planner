@@ -3,8 +3,9 @@
 // Buildings only produce when road-connected, except the gold buildings and trees the game counts anyway.
 import { RATES_BASE } from './rates_base.js';
 
-// Per-tile flags from a game map import (plan.tflag).
-export const TF = { DEEP: 1, ECO: 2, ECO2: 4, FISH_S: 8, FISH: 16, FISH_B: 32, FISH_H: 64, SHIP: 128 };
+// Per-tile flags from a game map import (plan.tflag). ROCKS = water rocks (the game's `water_rocks`; the planner
+// shows them as plain water), DIRTY = a polluted tile (`znecistenie`). Event Ships catch nothing on either.
+export const TF = { DEEP: 1, ECO: 2, ECO2: 4, FISH_S: 8, FISH: 16, FISH_B: 32, FISH_H: 64, SHIP: 128, ROCKS: 256, DIRTY: 512 };
 const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const ROAD_TYPE = { river_bridge: 1, dirt_road: 1, paved_road: 2, basic_road: 3, street_road: 4, fast_road: 5, eco_road: 6,
   eco_highway: 7, super_highway: 8, sea_bridge_t1: 4, sea_bridge_t2: 5, sea_bridge_t3: 6 };

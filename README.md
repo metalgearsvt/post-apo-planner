@@ -29,6 +29,10 @@ home screen, and works offline. There's no build step — plain HTML/CSS/JS.
   those tiles, and shows a ghost you place on the map, with the swaps and swappers needed to move the tiles in.
   First recipe: each Copper tile gets a building (Heavy Foundry by default) and its own four Space Age Factories.
   The generic parts live in `js/blueprint.js`; recipes are plain data in `js/recipes.js`.
+- **Event tab**: tools for one event, picked in a dropdown that opens on the last event your account values say you
+  played. Christmas Ships / Pink Fish: finds where Event Ships catch the most (the game's own catch rules, checked
+  ship by ship against a real map), fills your free slots, and can list the moves for the ships you have, best first.
+  A heat map shows what a ship would catch on every tile. The rules live in `js/eventships.js`.
 - **Phone ↔ desktop**: share codes (copy/paste text) or export/import JSON files.
 - Touch: pinch to zoom, drag to paint, a Pan tool for one-finger moving. Desktop: wheel zoom and keyboard shortcuts.
 
@@ -66,6 +70,7 @@ js/icons.js           optional game icons (local folder or imported pack)
 js/gamemap.js         converts an exported game map into a plan
 js/blueprint.js       area selection, compact pattern packing, placement checks (generic)
 js/recipes.js         Layout tab recipes (copper + Space Age Factories)
+js/eventships.js      Event tab: Event Ship catch per tile and ship placement
 js/store.js           saved plans (IndexedDB, localStorage fallback)
 js/analyze.js         placement rules and totals
 js/app.js             canvas rendering, input, UI, dialogs

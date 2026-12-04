@@ -1637,6 +1637,7 @@ function renderLayout() {
       const k = ev.moves.steps.length;
       body += `<p class="small">${k ? `${fmt(k)} swap${k === 1 ? '' : 's'} · <b>${fmt(ev.moves.swappers)}</b> swapper${ev.moves.swappers === 1 ? '' : 's'} (range ${swapRangeNow()})` : 'No swaps needed'}`
         + `${ev.inPlace ? ` · ${fmt(ev.inPlace)} already in place` : ''}</p>`
+        + (ev.cleared ? `<p class="small muted">${fmt(ev.cleared)} of the swaps clear ground the buildings can’t stand on (Gold Ore, Oil…) by swapping in a nearby tile.</p>` : '')
         + (ev.bad ? `<p class="small bp-bad">${fmt(ev.bad)} tile${ev.bad === 1 ? '' : 's'} can’t be used: ${esc(reasons('bad'))}. Move the layout.</p>` : '')
         + (ev.warn ? `<p class="small bp-warn">${fmt(ev.warn)} building${ev.warn === 1 ? '' : 's'} in the way will be replaced.</p>` : '')
         + `<p class="small muted">${how} the map to move it.</p>`

@@ -185,6 +185,47 @@ export function evaluate(plan, layout, ox, oy, rules) {
   const terr = (i) => (after.has(i) ? after.get(i) : plan.terrain[i]);
   const filled = new Set(moves.steps.map((s) => s.dst));
 
+  // A building on ground it can't stand on (Gold Ore, Oil, a Thermal spot…) doesn't block the spot: a swapper
+  // brings in the nearest free tile it can stand on, and the odd tile goes out to where that one was. These swaps
+  // come after the ones above, since a tile picked up from under the layout leaves other ground behind.
+  const footprint = new Set(at.filter((a) => a.i >= 0).map((a) => a.i));
+  const needed = new Set(layout.cells.filter((c) => c.terrain).map((c) => c.terrain));
+  const used = new Set([...rules.sources, ...moves.steps.flatMap((s) => [s.src, s.dst])]);
+  const reach = Math.max(1, rules.range) * 3;
+  const free = (j, ok) => !footprint.has(j) && !used.has(j) && !plan.bld[j] && !rules.isFixed(j)
+    && !needed.has(plan.terrain[j]) && ok(plan.terrain[j]);
+  const nearestFree = (i, ok) => {
+    const x = i % w, y = (i / w) | 0;
+    for (let d = 1; d <= reach; d++) {
+      let best = -1, be = Infinity;
+      for (let yy = y - d; yy <= y + d; yy++) {
+        if (yy < 0 || yy >= h) continue;
+        const edge = yy === y - d || yy === y + d;
+        for (let xx = x - d; xx <= x + d; xx += edge ? 1 : 2 * d) {
+          if (xx < 0 || xx >= w) continue;
+          const j = yy * w + xx, e = (xx - x) ** 2 + (yy - y) ** 2;
+          if (e < be && free(j, ok)) { best = j; be = e; }
+        }
+      }
+      if (best >= 0) return [best, d];
+    }
+    return [-1, 0];
+  };
+  const clears = [];
+  for (const { i, cell } of at) {
+    if (i < 0 || !cell.bld || cell.terrain || rules.isFixed(i) || rules.canBuild(cell.bld, terr(i))) continue;
+    const [j, d] = nearestFree(i, (t) => rules.canBuild(cell.bld, t));
+    if (j < 0) continue;
+    used.add(j);
+    const out = terr(i);
+    after.set(i, plan.terrain[j]); after.set(j, out);
+    clears.push({ src: j, dst: i, cost: Math.max(1, Math.ceil(d / Math.max(1, rules.range))), clear: true });
+  }
+  if (clears.length) {
+    moves.steps.push(...clears);
+    moves.swappers += clears.reduce((n, s) => n + s.cost, 0);
+  }
+
   let bad = 0, warn = 0, replaced = 0;
   const cells = at.map((a) => {
     let lvl = 'ok', why = '';
@@ -192,10 +233,10 @@ export function evaluate(plan, layout, ox, oy, rules) {
     if (i < 0) { lvl = 'bad'; why = 'off the map'; }
     else if (rules.isFixed(i)) { lvl = 'bad'; why = 'can’t be changed (settlement, landmark or unexplored)'; }
     else if (cell.terrain && terr(i) !== cell.terrain && !filled.has(i)) { lvl = 'bad'; why = 'no tile left to move here'; }
-    else if (cell.bld && !rules.canBuild(cell.bld, cell.terrain || terr(i))) { lvl = 'bad'; why = 'the building can’t stand on this tile'; }
+    else if (cell.bld && !rules.canBuild(cell.bld, cell.terrain || terr(i))) { lvl = 'bad'; why = 'the building can’t stand on this tile and no free tile nearby can be swapped in'; }
     else if (plan.bld[i] && plan.bld[i] !== cell.bld) { lvl = 'warn'; why = 'a building here will be replaced'; replaced++; }
     if (lvl === 'bad') bad++; else if (lvl === 'warn') warn++;
     return { ...a, lvl, why };
   });
-  return { cells, moves, bad, warn, replaced, inPlace: onTarget.size };
+  return { cells, moves, bad, warn, replaced, inPlace: onTarget.size, cleared: clears.length };
 }
